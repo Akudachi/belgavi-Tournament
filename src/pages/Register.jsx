@@ -205,11 +205,11 @@ export default function Register() {
             <div className="inline-flex items-center gap-1.5 text-xs font-condensed tracking-[0.22em] text-gold-300 uppercase">
               <QrCode className="h-4 w-4" /> Scan to Pay Entry Fee
             </div>
-            <div className="mt-3 overflow-hidden rounded-lg border border-gold-400/40 bg-obsidian-950 p-2">
+            <div className="mt-3 overflow-hidden rounded-lg border border-gold-400/50 bg-black p-2">
               <img
                 src={TOURNAMENT.paymentQrUrl}
-                alt="Tournament Payment QR Code"
-                className="mx-auto h-52 w-52 object-contain"
+                alt="PhonePe UPI Payment QR Code — ₹300 per team"
+                className="mx-auto w-full max-w-[260px] rounded object-contain"
               />
             </div>
             <div className="mt-3 font-display text-2xl tracking-wider text-gold-gradient">

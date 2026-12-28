@@ -26,7 +26,7 @@ export const TOURNAMENT = {
   instagramUrl: 'https://www.instagram.com/team_farretic_esports',
   instagramHandle: '@team_farretic_esports',
   whatsappUrl: 'https://chat.whatsapp.com/LyGY7T0kE1nAJ0Q5ZnyLwl',
-  paymentQrUrl: import.meta.env.VITE_PAYMENT_QR_URL || '/assets/payment-qr.svg',
+  paymentQrUrl: import.meta.env.VITE_PAYMENT_QR_URL || '/assets/payment-qr.jpg',
   paymentUpiId: import.meta.env.VITE_PAYMENT_UPI_ID || '',
 };
 

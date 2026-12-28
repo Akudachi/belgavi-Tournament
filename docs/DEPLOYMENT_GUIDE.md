@@ -8,7 +8,7 @@ This guide walks through deploying the full stack:
 ---
 
 ## 0. Before Deploying: Replace Placeholders
-1. **Payment QR code**: Replace `public/assets/payment-qr.svg` with your real UPI QR image (or set `VITE_PAYMENT_QR_URL` and optional `VITE_PAYMENT_UPI_ID` in Vercel).
+1. **Payment QR code**: Replace `public/assets/payment-qr.jpg` if you ever change your UPI QR image (or set `VITE_PAYMENT_QR_URL` and optional `VITE_PAYMENT_UPI_ID` in Vercel).
 2. **Rules & Match Timings**: Replace the placeholder entries in:
    - `src/lib/constants.js` (`RULES_PLACEHOLDERS`, `MATCH_TIMING_PLACEHOLDERS`)
    - `supabase/seed.sql` (`rules_sections`, `match_timings`)
@@ -85,7 +85,7 @@ Choose **Brevo** OR **Resend**:
    VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
    VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
    VITE_API_BASE_URL=https://YOUR_RENDER_SERVICE.onrender.com
-   VITE_PAYMENT_QR_URL=/assets/payment-qr.svg
+   VITE_PAYMENT_QR_URL=/assets/payment-qr.jpg
    VITE_PAYMENT_UPI_ID=
    ```
    > **CRITICAL:** Never add `SUPABASE_SERVICE_ROLE_KEY`, `BREVO_API_KEY`, or `RESEND_API_KEY` to Vercel!
