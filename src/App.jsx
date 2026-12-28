@@ -48,11 +48,22 @@ export default function App() {
     setShowLoader(false);
   }, []);
 
-  // Privacy-first anonymous visitor tracking (Today's Visitors & Total Visitors; zero IPs stored)
+  // Privacy-first anonymous visitor tracking + live auto-refresh (Today's & Total Visitors)
   const [visitorStats, setVisitorStats] = useState(null);
   useEffect(() => {
     if (showLoader) return;
     let active = true;
+
+    const refreshStats = async () => {
+      if (document.hidden) return;
+      try {
+        const stats = await apiFetch('/api/public/stats');
+        if (active && stats) setVisitorStats(stats);
+      } catch {
+        // Ignore transient polling failures
+      }
+    };
+
     const track = async () => {
       try {
         let alreadyCounted = false;
@@ -62,8 +73,7 @@ export default function App() {
           alreadyCounted = false;
         }
         if (alreadyCounted) {
-          const stats = await apiFetch('/api/public/stats');
-          if (active && stats) setVisitorStats(stats);
+          await refreshStats();
           return;
         }
         let visitorId = '';
@@ -95,9 +105,18 @@ export default function App() {
         // Never break rendering if stats endpoint is unavailable
       }
     };
+
     track();
+    const interval = setInterval(refreshStats, 10000);
+    const onVisible = () => {
+      if (!document.hidden) refreshStats();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       active = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [showLoader]);
 

@@ -92,6 +92,32 @@ export default function Admin() {
     loadCore();
   }, [loadCore]);
 
+  // Silent real-time auto-refresh for visitor counts (every 10s while tab is visible)
+  useEffect(() => {
+    let active = true;
+    const pollStats = async () => {
+      if (document.hidden) return;
+      try {
+        const stats = await apiFetch('/api/public/stats');
+        if (active && stats) {
+          setOverview((prev) => (prev ? { ...prev, visitorStats: stats } : prev));
+        }
+      } catch {
+        // Ignore transient polling failures
+      }
+    };
+    const interval = setInterval(pollStats, 10000);
+    const onVisible = () => {
+      if (!document.hidden) pollStats();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
   const loadScoreSheet = useCallback(async () => {
     setSheetLoading(true);
     setError('');
@@ -416,12 +442,21 @@ export default function Admin() {
           { label: 'Confirmed', value: counts.confirmed, color: 'text-emerald-300' },
           { label: 'Rejected', value: counts.rejected, color: 'text-red-300' },
           { label: 'Slots Left', value: counts.slotsLeft, color: 'text-gold-gradient' },
-          { label: "Today's Visitors", value: visitorStats.today_visits, color: 'text-gold-200' },
-          { label: 'Total Visitors', value: visitorStats.total_visits, color: 'text-sky-300' },
+          { label: "Today's Visitors", value: visitorStats.today_visits, color: 'text-gold-200', live: true },
+          { label: 'Total Visitors', value: visitorStats.total_visits, color: 'text-sky-300', live: true },
         ].map((kpi) => (
           <div key={kpi.label} className="card-gamer clip-angled-sm p-4">
-            <p className="text-[10px] font-semibold tracking-[0.22em] text-zinc-400 uppercase">
-              {kpi.label}
+            <p className="flex items-center justify-between gap-1 text-[10px] font-semibold tracking-[0.22em] text-zinc-400 uppercase">
+              <span>{kpi.label}</span>
+              {kpi.live && (
+                <span
+                  className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-semibold tracking-wider"
+                  title="Auto-refreshes every 10s"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Live
+                </span>
+              )}
             </p>
             <p className={`mt-1 font-display text-3xl tabular-nums ${kpi.color}`}>{kpi.value}</p>
           </div>
