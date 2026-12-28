@@ -4,9 +4,11 @@ import { getSupabaseAdmin } from '../supabase.js';
 import {
   registrationSchema,
   checkRegistrationWindow,
+  assignAlphabeticalStageSlots,
   mapDbError,
 } from '../tournamentLogic.js';
 import { sendAndLogTournamentEmail } from '../emailService.js';
+import { getEligibleTeamsForStage } from '../standingsService.js';
 
 const router = Router();
 
@@ -137,6 +139,60 @@ router.get('/my-team', requireAuth, async (req, res) => {
         : Promise.resolve({ data: [] }),
     ]);
 
+    // Compute alphabetical BGMI room slots (3–24, excluding 1, 2, 25) for every stage this team plays
+    const stageSlots = [];
+    const candidateStages = [];
+    if (team.status === 'confirmed' && team.group_name === 'A') candidateStages.push('GROUP_A');
+    if (team.status === 'confirmed' && team.group_name === 'B') candidateStages.push('GROUP_B');
+    if (team.status === 'confirmed') candidateStages.push('LCQ', 'GRAND_FINALS');
+
+    const groupTeamList = (groupTeams || []).map((gt) => ({
+      ...gt,
+      room_slot: gt.id === team.id ? team.room_slot : gt.room_slot,
+    }));
+    const slottedGroupTeams =
+      team.group_name && groupTeamList.length > 0
+        ? assignAlphabeticalStageSlots(team.group_name === 'B' ? 'GROUP_B' : 'GROUP_A', groupTeamList, {
+            respectManualSlot: true,
+          })
+        : groupTeamList;
+
+    for (const st of candidateStages) {
+      if (st === 'GROUP_A' || st === 'GROUP_B') {
+        const mine = slottedGroupTeams.find((x) => x.id === team.id);
+        if (mine) {
+          stageSlots.push({ stage: st, room_slot: mine.room_slot });
+        }
+      } else {
+        const eligible = await getEligibleTeamsForStage(supabase, st);
+        if (eligible.some((e) => e.id === team.id)) {
+          const slotted = assignAlphabeticalStageSlots(st, eligible, { respectManualSlot: false });
+          const mine = slotted.find((x) => x.id === team.id);
+          if (mine) {
+            stageSlots.push({ stage: st, room_slot: mine.room_slot });
+          }
+        }
+      }
+    }
+
+    // Current stage slot takes priority (Finals > LCQ > Group)
+    const activeStageKey =
+      team.current_stage === 'grand_finals'
+        ? 'GRAND_FINALS'
+        : team.current_stage === 'lcq'
+        ? 'LCQ'
+        : team.group_name === 'B'
+        ? 'GROUP_B'
+        : team.group_name === 'A'
+        ? 'GROUP_A'
+        : null;
+
+    const currentStageSlot =
+      stageSlots.find((s) => s.stage === activeStageKey)?.room_slot ??
+      stageSlots[stageSlots.length - 1]?.room_slot ??
+      team.room_slot ??
+      null;
+
     return res.json({
       registered: true,
       profile: req.user,
@@ -144,7 +200,10 @@ router.get('/my-team', requireAuth, async (req, res) => {
         ...team,
         players: players || [],
       },
-      groupTeams: groupTeams || [],
+      groupTeams: slottedGroupTeams,
+      stageSlots,
+      currentStageSlot,
+      currentStageKey: activeStageKey,
       settings,
     });
   } catch (err) {

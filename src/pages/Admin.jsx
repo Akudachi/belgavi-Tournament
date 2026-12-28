@@ -54,7 +54,7 @@ export default function Admin() {
   const [savingScores, setSavingScores] = useState(false);
 
   // Room slots & Reset modal state
-  const [slotMode, setSlotMode] = useState('sequential_random');
+  const [slotMode, setSlotMode] = useState('alphabetical');
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
@@ -232,22 +232,40 @@ export default function Admin() {
     }
   };
 
-  const handleCopySlotList = async (group) => {
-    const list = teams
-      .filter((t) => t.status === 'confirmed' && t.group_name === group)
-      .sort((a, b) => (a.room_slot ?? 99) - (b.room_slot ?? 99) || a.team_name.localeCompare(b.team_name));
-    if (list.length === 0) {
-      setError(`No confirmed teams in Group ${group} yet.`);
-      return;
-    }
-    const header = `*BELGAVI BATTLEGROUNDS — GROUP ${group} SLOTS*\n_(Slots 1, 2 & 25 reserved)_\n`;
-    const body = list.map((t) => `Slot ${t.room_slot ?? 'TBD'} : ${t.team_name}`).join('\n');
-    const text = `${header}\n${body}`;
+  const handleExportStageCsv = async (stage) => {
     try {
-      await navigator.clipboard.writeText(text);
-      flash(`Copied Group ${group} slot list for WhatsApp!`);
-    } catch {
-      setError('Could not copy automatically — please check clipboard permissions.');
+      const res = await apiFetch(`/api/admin/export-captains?stage=${stage}`, { rawResponse: true });
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const slug = stage.toLowerCase().replace('_', '-');
+      a.download = `belgavi-battlegrounds-${slug}-slots.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      flash(`Downloaded ${STAGE_LABELS[stage]} slots CSV.`);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleCopySlotList = async (stage) => {
+    try {
+      const res = await apiFetch(`/api/admin/stage-slots?stage=${stage}`);
+      const list = res.slots || [];
+      if (list.length === 0) {
+        setError(`No teams ready for ${STAGE_LABELS[stage]} yet.`);
+        return;
+      }
+      const label = STAGE_LABELS[stage].toUpperCase();
+      const header = `*BELGAVI BATTLEGROUNDS — ${label} SLOTS*\n_(Slots 1, 2 & 25 reserved)_\n`;
+      const body = list.map((t) => `Slot ${t.room_slot ?? 'TBD'} : ${t.team_name}`).join('\n');
+      await navigator.clipboard.writeText(`${header}\n${body}`);
+      flash(`Copied ${STAGE_LABELS[stage]} slot list for WhatsApp!`);
+    } catch (err) {
+      setError(err.message || 'Could not copy slot list.');
     }
   };
 
@@ -584,14 +602,20 @@ export default function Admin() {
                     </button>
                   </>
                 )}
-                <button type="button" onClick={() => handleExportCsv('A')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                  <Download className="h-3.5 w-3.5" /> Export Group A
+                <button type="button" onClick={() => handleExportStageCsv('GROUP_A')} className="btn-outline-gold clip-angled-sm px-3 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Group A CSV
                 </button>
-                <button type="button" onClick={() => handleExportCsv('B')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                  <Download className="h-3.5 w-3.5" /> Export Group B
+                <button type="button" onClick={() => handleExportStageCsv('GROUP_B')} className="btn-outline-gold clip-angled-sm px-3 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Group B CSV
                 </button>
-                <button type="button" onClick={() => handleExportCsv('ALL')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                  <Download className="h-3.5 w-3.5" /> Export All
+                <button type="button" onClick={() => handleExportStageCsv('LCQ')} className="btn-outline-gold clip-angled-sm px-3 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> LCQ CSV
+                </button>
+                <button type="button" onClick={() => handleExportStageCsv('GRAND_FINALS')} className="btn-outline-gold clip-angled-sm px-3 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Finals CSV
+                </button>
+                <button type="button" onClick={() => handleExportCsv('ALL')} className="btn-outline-gold clip-angled-sm px-3 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> All CSV
                 </button>
               </div>
             </div>
@@ -601,7 +625,7 @@ export default function Admin() {
               <div className="flex items-center gap-2 text-xs text-zinc-300">
                 <Hash className="h-4 w-4 text-gold-400" />
                 <span>
-                  <strong className="text-gold-200">BGMI Room Slots:</strong> 3–24 available (slots <strong>1, 2 &amp; 25 removed</strong>)
+                  <strong className="text-gold-200">BGMI Room Slots:</strong> Alphabetical 3–24 (slots <strong>1, 2 &amp; 25 removed</strong>). LCQ &amp; Finals auto-assign alphabetically on qualification!
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -610,24 +634,30 @@ export default function Admin() {
                   onChange={(e) => setSlotMode(e.target.value)}
                   className="input-gamer w-auto py-1.5 text-xs"
                 >
+                  <option value="alphabetical">Alphabetical (3–19)</option>
                   <option value="sequential_random">Shuffle Teams → Slots 3–19</option>
                   <option value="random_spread">Random Spread (3–24)</option>
-                  <option value="alphabetical">Alphabetical (3–19)</option>
                 </select>
                 <button type="button" onClick={() => handleAutoAssignSlots('A')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
-                  Assign Group A Slots
+                  Assign Group A
                 </button>
                 <button type="button" onClick={() => handleAutoAssignSlots('B')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
-                  Assign Group B Slots
+                  Assign Group B
                 </button>
                 <button type="button" onClick={() => handleAutoAssignSlots('ALL')} className="btn-gold clip-angled-sm px-3 py-1.5 text-[11px]">
-                  Assign Both Groups
+                  Assign Both
                 </button>
-                <button type="button" onClick={() => handleCopySlotList('A')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
-                  <Copy className="h-3 w-3" /> Copy A (WA)
+                <button type="button" onClick={() => handleCopySlotList('GROUP_A')} className="btn-outline-gold clip-angled-sm px-2.5 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> A (WA)
                 </button>
-                <button type="button" onClick={() => handleCopySlotList('B')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
-                  <Copy className="h-3 w-3" /> Copy B (WA)
+                <button type="button" onClick={() => handleCopySlotList('GROUP_B')} className="btn-outline-gold clip-angled-sm px-2.5 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> B (WA)
+                </button>
+                <button type="button" onClick={() => handleCopySlotList('LCQ')} className="btn-outline-gold clip-angled-sm px-2.5 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> LCQ (WA)
+                </button>
+                <button type="button" onClick={() => handleCopySlotList('GRAND_FINALS')} className="btn-outline-gold clip-angled-sm px-2.5 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> Finals (WA)
                 </button>
               </div>
             </div>

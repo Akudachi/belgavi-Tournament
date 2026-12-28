@@ -61,6 +61,63 @@ export function assignRoomSlots(teamIds, mode = 'sequential_random') {
   return shuffledTeams.map((teamId, idx) => ({ teamId, roomSlot: AVAILABLE_ROOM_SLOTS[idx] }));
 }
 
+/**
+ * Assigns alphabetical BGMI room slots (3–24, excluding 1, 2, 25) for any stage's teams.
+ * For GROUP_A / GROUP_B, if an admin already set manual room_slot values on teams,
+ * those overrides are respected first while remaining teams get the next free slots alphabetically.
+ */
+export function assignAlphabeticalStageSlots(stage, teams, { respectManualSlot = false } = {}) {
+  const sorted = [...(teams || [])].sort((a, b) =>
+    String(a.team_name || '').localeCompare(String(b.team_name || ''), 'en', { sensitivity: 'base' }),
+  );
+
+  if (sorted.length > AVAILABLE_ROOM_SLOTS.length) {
+    throw new Error(`Stage ${stage} has ${sorted.length} teams, exceeding ${AVAILABLE_ROOM_SLOTS.length} available slots (3–24).`);
+  }
+
+  if (!respectManualSlot) {
+    return sorted.map((team, idx) => ({
+      ...team,
+      stage,
+      room_slot: AVAILABLE_ROOM_SLOTS[idx],
+    }));
+  }
+
+  const used = new Set();
+  for (const t of sorted) {
+    if (Number.isInteger(t.room_slot) && t.room_slot >= 3 && t.room_slot <= 24 && !used.has(t.room_slot)) {
+      used.add(t.room_slot);
+    }
+  }
+  const freePool = AVAILABLE_ROOM_SLOTS.filter((s) => !used.has(s));
+  let cursor = 0;
+
+  return sorted
+    .map((team) => {
+      if (Number.isInteger(team.room_slot) && team.room_slot >= 3 && team.room_slot <= 24) {
+        return { ...team, stage, room_slot: team.room_slot };
+      }
+      const nextSlot = freePool[cursor++];
+      return { ...team, stage, room_slot: nextSlot };
+    })
+    .sort((a, b) => (a.room_slot ?? 99) - (b.room_slot ?? 99));
+}
+
+export function buildStageSlotCsv(stageLabel, rows) {
+  const headers = ['Stage', 'Room Slot', 'Team Name', 'Captain Name', 'Captain Phone', 'Captain Email', 'Group', 'Current Stage'];
+  const csvRows = (rows || []).map((t) => [
+    stageLabel,
+    t.room_slot ?? 'TBD',
+    t.team_name,
+    t.captain_name ?? '',
+    t.leader_phone ?? '',
+    t.captain_email ?? '',
+    t.group_name ?? 'Unassigned',
+    t.current_stage ?? '',
+  ]);
+  return [headers, ...csvRows].map((row) => row.map(csvEscape).join(',')).join('\r\n');
+}
+
 // Official Rule Book Scoring: 1 kill = 1 pt; 1st–7th = 10, 6, 5, 4, 3, 2, 1; 8th+ = 0
 export const PLACEMENT_POINTS = {
   1: 10,

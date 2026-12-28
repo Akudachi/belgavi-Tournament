@@ -76,7 +76,8 @@ export default function MyTeam() {
     );
   }
 
-  const { team, groupTeams = [], settings } = data;
+  const { team, groupTeams = [], stageSlots = [], currentStageSlot, currentStageKey, settings } = data;
+  const displaySlot = currentStageSlot ?? team.room_slot ?? null;
   const timings = settings?.match_timings?.length ? settings.match_timings : MATCH_TIMING_PLACEHOLDERS;
 
   const statusBadge =
@@ -142,9 +143,11 @@ export default function MyTeam() {
               </p>
             </div>
             <div className="rounded-lg border border-gold-400/40 bg-gold-500/10 p-4">
-              <p className="text-[11px] uppercase tracking-widest text-gold-300">BGMI Room Slot</p>
+              <p className="text-[11px] uppercase tracking-widest text-gold-300">
+                BGMI Room Slot{currentStageKey ? ` (${STAGE_LABELS[currentStageKey]})` : ''}
+              </p>
               <p className="mt-1 font-display text-2xl tracking-wider text-gold-gradient">
-                {team.room_slot ? `Slot #${team.room_slot}` : 'TBD'}
+                {displaySlot ? `Slot #${displaySlot}` : 'TBD'}
               </p>
             </div>
             <div className="rounded-lg border border-gold-500/25 bg-obsidian-950 p-4">
@@ -155,6 +158,24 @@ export default function MyTeam() {
               </p>
             </div>
           </div>
+
+          {stageSlots.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-zinc-400 uppercase tracking-wider font-semibold">Your Slots by Stage:</span>
+              {stageSlots.map((s) => (
+                <span
+                  key={s.stage}
+                  className={`rounded-full border px-3 py-1 font-semibold tabular-nums ${
+                    s.stage === currentStageKey
+                      ? 'border-gold-400/70 bg-gold-500/20 text-gold-100'
+                      : 'border-gold-500/25 bg-obsidian-950 text-zinc-300'
+                  }`}
+                >
+                  {STAGE_LABELS[s.stage]}: Slot #{s.room_slot}
+                </span>
+              ))}
+            </div>
+          )}
 
           <div className="mt-5 flex flex-wrap gap-3">
             <a

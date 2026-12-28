@@ -5,7 +5,9 @@ import {
   EXCLUDED_ROOM_SLOTS,
   assignGroupsRandomly,
   assignRoomSlots,
+  assignAlphabeticalStageSlots,
   buildGroupCsv,
+  buildStageSlotCsv,
   csvEscape,
 } from '../src/tournamentLogic.js';
 import { sendAndLogTournamentEmail, retryEmailLog } from '../src/emailService.js';
@@ -110,6 +112,46 @@ test('assignRoomSlots excludes BGMI slots 1, 2, 25 and gives unique slots in 3â€
 
   // More than 22 teams throws cleanly
   assert.throws(() => assignRoomSlots([...ids22, 'overflow'], 'sequential_random'));
+});
+
+test('assignAlphabeticalStageSlots sorts teams alphabetically into 3â€“24 and respects manual overrides', () => {
+  const sample = [
+    { id: 'c', team_name: 'Zulu Squad', room_slot: null },
+    { id: 'a', team_name: 'Alpha Squad', room_slot: null },
+    { id: 'b', team_name: 'Bravo Squad', room_slot: null },
+  ];
+
+  const lcq = assignAlphabeticalStageSlots('LCQ', sample);
+  assert.deepEqual(
+    lcq.map((x) => [x.team_name, x.room_slot]),
+    [
+      ['Alpha Squad', 3],
+      ['Bravo Squad', 4],
+      ['Zulu Squad', 5],
+    ],
+  );
+
+  const manual = assignAlphabeticalStageSlots(
+    'GROUP_A',
+    [
+      { id: 'c', team_name: 'Zulu Squad', room_slot: 3 },
+      { id: 'a', team_name: 'Alpha Squad', room_slot: null },
+      { id: 'b', team_name: 'Bravo Squad', room_slot: null },
+    ],
+    { respectManualSlot: true },
+  );
+  assert.deepEqual(
+    manual.map((x) => [x.team_name, x.room_slot]),
+    [
+      ['Zulu Squad', 3],
+      ['Alpha Squad', 4],
+      ['Bravo Squad', 5],
+    ],
+  );
+
+  const csv = buildStageSlotCsv('Grand Finals', lcq);
+  assert.match(csv, /Stage,Room Slot,Team Name/);
+  assert.match(csv, /Grand Finals,3,Alpha Squad/);
 });
 
 test('buildGroupCsv exports captains including Room Slot and prevents formula injection', () => {

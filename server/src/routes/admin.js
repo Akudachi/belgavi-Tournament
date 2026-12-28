@@ -7,7 +7,9 @@ import {
   AVAILABLE_ROOM_SLOTS,
   assignGroupsRandomly,
   assignRoomSlots,
+  assignAlphabeticalStageSlots,
   buildGroupCsv,
+  buildStageSlotCsv,
   saveMatchScoresSchema,
 } from '../tournamentLogic.js';
 import { sendAndLogTournamentEmail, retryEmailLog } from '../emailService.js';
@@ -566,13 +568,78 @@ router.post('/groups/lock', async (_req, res) => {
 });
 
 /**
- * GET /api/admin/export-captains?group=A|B|ALL
- * Downloads CSV of captain names, phone numbers & emails by group (formula-injection safe).
+ * GET /api/admin/stage-slots?stage=GROUP_A|GROUP_B|LCQ|GRAND_FINALS
+ * Returns alphabetical BGMI room slots (3–24, excluding 1, 2, 25) for any stage.
+ */
+router.get('/stage-slots', async (req, res) => {
+  try {
+    const stage = String(req.query.stage || 'GROUP_A').toUpperCase();
+    if (!['GROUP_A', 'GROUP_B', 'LCQ', 'GRAND_FINALS'].includes(stage)) {
+      return res.status(400).json({ error: 'INVALID_STAGE', message: 'Invalid stage name.' });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const eligible = await getEligibleTeamsForStage(supabase, stage);
+    if (eligible.length === 0) {
+      return res.json({ stage, slots: [] });
+    }
+
+    const ids = eligible.map((t) => t.id);
+    const { data: fullTeams, error } = await supabase
+      .from('teams')
+      .select('id, team_name, group_name, room_slot, captain_name, leader_phone, captain_email, current_stage, status')
+      .in('id', ids);
+    if (error) throw error;
+
+    const slotted = assignAlphabeticalStageSlots(stage, fullTeams || [], {
+      respectManualSlot: stage === 'GROUP_A' || stage === 'GROUP_B',
+    });
+
+    return res.json({ stage, slots: slotted });
+  } catch (err) {
+    console.error('[admin/stage-slots] error:', err.message);
+    return res.status(500).json({ error: 'STAGE_SLOTS_FAILED', message: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/export-captains?stage=GROUP_A|GROUP_B|LCQ|GRAND_FINALS OR ?group=A|B|ALL
+ * Downloads CSV of room slots, team names, captain names, phones & emails (formula-injection safe).
  */
 router.get('/export-captains', async (req, res) => {
   try {
-    const group = String(req.query.group || 'ALL').toUpperCase();
+    const stageParam = String(req.query.stage || '').toUpperCase();
     const supabase = getSupabaseAdmin();
+
+    if (['GROUP_A', 'GROUP_B', 'LCQ', 'GRAND_FINALS'].includes(stageParam)) {
+      const eligible = await getEligibleTeamsForStage(supabase, stageParam);
+      let fullTeams = [];
+      if (eligible.length > 0) {
+        const { data, error } = await supabase
+          .from('teams')
+          .select('id, group_name, room_slot, team_name, captain_name, leader_phone, captain_email, status, current_stage')
+          .in('id', eligible.map((t) => t.id));
+        if (error) throw error;
+        fullTeams = data || [];
+      }
+
+      const stageLabelMap = {
+        GROUP_A: 'Group A',
+        GROUP_B: 'Group B',
+        LCQ: 'LCQ',
+        GRAND_FINALS: 'Grand Finals',
+      };
+      const slotted = assignAlphabeticalStageSlots(stageParam, fullTeams, {
+        respectManualSlot: stageParam === 'GROUP_A' || stageParam === 'GROUP_B',
+      });
+      const csv = buildStageSlotCsv(stageLabelMap[stageParam], slotted);
+      const slug = stageParam.toLowerCase().replace('_', '-');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="belgavi-battlegrounds-${slug}-slots.csv"`);
+      return res.send(`\uFEFF${csv}`);
+    }
+
+    const group = String(req.query.group || 'ALL').toUpperCase();
 
     let query = supabase
       .from('teams')
