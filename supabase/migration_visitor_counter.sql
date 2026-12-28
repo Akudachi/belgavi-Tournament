@@ -9,6 +9,8 @@ create table if not exists public.site_stats (
   id integer primary key default 1 check (id = 1),
   total_visits bigint not null default 0,
   unique_visitors bigint not null default 0,
+  today_date date not null default ((now() at time zone 'Asia/Kolkata')::date),
+  today_visits bigint not null default 0,
   updated_at timestamptz not null default now()
 );
 
@@ -60,11 +62,10 @@ declare
   v_is_new boolean := false;
   v_today date := (now() at time zone 'Asia/Kolkata')::date;
   v_stats public.site_stats%rowtype;
-  v_today_count bigint;
 begin
   -- Ensure singleton row exists
-  insert into public.site_stats (id, total_visits, unique_visitors)
-  values (1, 0, 0)
+  insert into public.site_stats (id, total_visits, unique_visitors, today_date, today_visits)
+  values (1, 0, 0, v_today, 0)
   on conflict (id) do nothing;
 
   if p_visitor_hash is not null and char_length(p_visitor_hash) >= 16 then
@@ -84,18 +85,16 @@ begin
   update public.site_stats
     set total_visits = total_visits + 1,
         unique_visitors = unique_visitors + case when v_is_new then 1 else 0 end,
+        today_visits = case when today_date = v_today then today_visits + 1 else 1 end,
+        today_date = v_today,
         updated_at = now()
     where id = 1
     returning * into v_stats;
 
-  select count(*)::bigint into v_today_count
-    from public.visitor_daily
-    where visit_date = v_today;
-
   return jsonb_build_object(
     'total_visits', v_stats.total_visits,
     'unique_visitors', v_stats.unique_visitors,
-    'today_visits', v_today_count
+    'today_visits', v_stats.today_visits
   );
 end;
 $$;
@@ -115,7 +114,13 @@ as $$
   select jsonb_build_object(
     'total_visits', coalesce((select total_visits from public.site_stats where id = 1), 0),
     'unique_visitors', coalesce((select unique_visitors from public.site_stats where id = 1), 0),
-    'today_visits', coalesce((select count(*)::bigint from public.visitor_daily where visit_date = (now() at time zone 'Asia/Kolkata')::date), 0)
+    'today_visits', coalesce((
+      select case
+        when today_date = (now() at time zone 'Asia/Kolkata')::date then today_visits
+        else 0
+      end
+      from public.site_stats where id = 1
+    ), 0)
   );
 $$;
 
