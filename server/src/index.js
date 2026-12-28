@@ -18,15 +18,20 @@ app.set('trust proxy', 1);
 app.use(helmet());
 app.use(express.json({ limit: '256kb' }));
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
-  .split(',')
-  .map((o) => o.trim())
+const normalizeOrigin = (url) => String(url || '').trim().replace(/\/+$/, '');
+
+const allowedOrigins = [
+  ...(process.env.ALLOWED_ORIGINS || '').split(','),
+  process.env.FRONTEND_URL || '',
+  'http://localhost:5173',
+]
+  .map(normalizeOrigin)
   .filter(Boolean);
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
         return callback(null, true);
       }
       return callback(new Error('Not allowed by CORS'));
