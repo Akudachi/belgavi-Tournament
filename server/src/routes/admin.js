@@ -421,7 +421,7 @@ router.get('/scores/sheet', async (req, res) => {
     if (match) {
       const { data: scoreRows } = await supabase
         .from('match_scores')
-        .select('team_id, wwcd, kills, position_points, total_points')
+        .select('team_id, wwcd, kills, position_points, penalty, penalty_notes, total_points')
         .eq('match_id', match.id);
       existingScores = scoreRows || [];
     }

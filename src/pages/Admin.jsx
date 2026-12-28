@@ -15,7 +15,7 @@ import {
   Save,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
-import { STAGE_LABELS } from '../lib/constants';
+import { STAGE_LABELS, PLACEMENT_TABLE, PENALTY_ITEMS } from '../lib/constants';
 
 const ADMIN_TABS = [
   { id: 'teams', label: 'Teams & Approvals', icon: Users },
@@ -95,6 +95,8 @@ export default function Admin() {
           wwcd: Boolean(ex?.wwcd),
           kills: ex ? String(ex.kills) : '',
           positionPoints: ex ? String(ex.position_points) : '',
+          penalty: ex ? String(ex.penalty ?? 0) : '0',
+          penaltyNotes: ex?.penalty_notes || '',
         };
       }
       setScoreRows(map);
@@ -221,6 +223,8 @@ export default function Admin() {
         wwcd: Boolean(row.wwcd),
         kills: Number(row.kills),
         positionPoints: Number(row.positionPoints),
+        penalty: Number(row.penalty) || 0,
+        penaltyNotes: row.penaltyNotes || null,
       });
     }
 
@@ -582,27 +586,42 @@ export default function Admin() {
             </div>
           ) : (
             <div className="card-gamer clip-angled-sm overflow-x-auto">
-              <table className="w-full min-w-[600px] text-left text-sm">
+              <div className="border-b border-gold-500/20 bg-obsidian-950/90 px-4 py-2.5 text-[11px] text-zinc-400">
+                <strong className="text-gold-200">Official Scoring:</strong> 1 kill = 1 pt | 1st–7th = 10, 6, 5, 4, 3, 2, 1; 8th+ = 0 |{' '}
+                <strong className="text-red-300">Total = Kills + Position Points − Penalty</strong>
+              </div>
+              <table className="w-full min-w-[780px] text-left text-sm">
                 <thead>
                   <tr className="border-b border-gold-500/20 bg-obsidian-950 text-[11px] font-condensed tracking-widest text-gold-300 uppercase">
-                    <th className="py-3 px-4">#</th>
-                    <th className="py-3 px-4">Team</th>
-                    <th className="py-3 px-4 text-center">WWCD</th>
-                    <th className="py-3 px-4 text-center">Kills</th>
-                    <th className="py-3 px-4 text-center">Position Pts</th>
-                    <th className="py-3 px-4 text-center">Auto Total</th>
+                    <th className="py-3 px-3">#</th>
+                    <th className="py-3 px-3">Team</th>
+                    <th className="py-3 px-2 text-center">WWCD</th>
+                    <th className="py-3 px-2 text-center">Kills</th>
+                    <th className="py-3 px-2 text-center">Pos Pts</th>
+                    <th className="py-3 px-2 text-center text-red-300">Penalty</th>
+                    <th className="py-3 px-2">Preset</th>
+                    <th className="py-3 px-3 text-center">Auto Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gold-500/10">
                   {sheetData.eligibleTeams.map((t, idx) => {
-                    const row = scoreRows[t.id] || { wwcd: false, kills: '', positionPoints: '' };
-                    const total = (Number(row.kills) || 0) + (Number(row.positionPoints) || 0);
+                    const row = scoreRows[t.id] || {
+                      wwcd: false,
+                      kills: '',
+                      positionPoints: '',
+                      penalty: '0',
+                      penaltyNotes: '',
+                    };
+                    const total =
+                      (Number(row.kills) || 0) +
+                      (Number(row.positionPoints) || 0) -
+                      (Number(row.penalty) || 0);
                     const disabled = Boolean(sheetData.match?.is_locked);
                     return (
                       <tr key={t.id}>
-                        <td className="py-2.5 px-4 text-xs text-zinc-500 tabular-nums">{idx + 1}</td>
-                        <td className="py-2.5 px-4 font-semibold text-zinc-100">{t.team_name}</td>
-                        <td className="py-2.5 px-4 text-center">
+                        <td className="py-2.5 px-3 text-xs text-zinc-500 tabular-nums">{idx + 1}</td>
+                        <td className="py-2.5 px-3 font-semibold text-zinc-100">{t.team_name}</td>
+                        <td className="py-2.5 px-2 text-center">
                           <input
                             type="checkbox"
                             disabled={disabled}
@@ -610,13 +629,17 @@ export default function Admin() {
                             onChange={(e) =>
                               setScoreRows((prev) => ({
                                 ...prev,
-                                [t.id]: { ...prev[t.id], wwcd: e.target.checked },
+                                [t.id]: {
+                                  ...prev[t.id],
+                                  wwcd: e.target.checked,
+                                  positionPoints: e.target.checked ? '10' : prev[t.id]?.positionPoints,
+                                },
                               }))
                             }
                             className="h-4 w-4 accent-amber-400"
                           />
                         </td>
-                        <td className="py-2.5 px-4 text-center">
+                        <td className="py-2.5 px-2 text-center">
                           <input
                             type="number"
                             min="0"
@@ -629,26 +652,87 @@ export default function Admin() {
                                 [t.id]: { ...prev[t.id], kills: e.target.value },
                               }))
                             }
-                            className="input-gamer w-20 py-1 text-center text-sm tabular-nums inline-block"
+                            className="input-gamer w-16 py-1 text-center text-sm tabular-nums inline-block"
                           />
                         </td>
-                        <td className="py-2.5 px-4 text-center">
-                          <input
-                            type="number"
-                            min="0"
-                            max="25"
+                        <td className="py-2.5 px-2 text-center">
+                          <select
                             disabled={disabled}
                             value={row.positionPoints}
                             onChange={(e) =>
                               setScoreRows((prev) => ({
                                 ...prev,
-                                [t.id]: { ...prev[t.id], positionPoints: e.target.value },
+                                [t.id]: {
+                                  ...prev[t.id],
+                                  positionPoints: e.target.value,
+                                  wwcd: e.target.value === '10',
+                                },
                               }))
                             }
-                            className="input-gamer w-20 py-1 text-center text-sm tabular-nums inline-block"
+                            className="input-gamer w-24 py-1 text-center text-xs tabular-nums inline-block"
+                          >
+                            <option value="">Select</option>
+                            {PLACEMENT_TABLE.map((p) => (
+                              <option key={p.placement} value={String(p.points)}>
+                                {p.placement} ({p.points})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2 text-center">
+                          <input
+                            type="number"
+                            min="0"
+                            max="200"
+                            disabled={disabled}
+                            value={row.penalty}
+                            onChange={(e) =>
+                              setScoreRows((prev) => ({
+                                ...prev,
+                                [t.id]: { ...prev[t.id], penalty: e.target.value },
+                              }))
+                            }
+                            className="input-gamer w-16 py-1 text-center text-sm text-red-300 border-red-500/35 tabular-nums inline-block"
                           />
                         </td>
-                        <td className="py-2.5 px-4 text-center font-display text-lg text-gold-gradient tabular-nums">
+                        <td className="py-2.5 px-2">
+                          <select
+                            disabled={disabled}
+                            value=""
+                            onChange={(e) => {
+                              const picked = PENALTY_ITEMS.find((x) => x.id === e.target.value);
+                              if (!picked) return;
+                              setScoreRows((prev) => {
+                                const current = prev[t.id] || { penalty: '0', penaltyNotes: '' };
+                                const nextPenalty = (Number(current.penalty) || 0) + picked.points;
+                                const nextNotes = current.penaltyNotes
+                                  ? `${current.penaltyNotes}; ${picked.item} (-${picked.points})`
+                                  : `${picked.item} (-${picked.points})`;
+                                return {
+                                  ...prev,
+                                  [t.id]: {
+                                    ...current,
+                                    penalty: String(nextPenalty),
+                                    penaltyNotes: nextNotes,
+                                  },
+                                };
+                              });
+                            }}
+                            className="input-gamer w-36 py-1 text-[11px]"
+                          >
+                            <option value="">+ Add Penalty</option>
+                            {PENALTY_ITEMS.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.item} (−{p.points})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-center font-display text-lg tabular-nums ${
+                            total < 0 ? 'text-red-400' : 'text-gold-gradient'
+                          }`}
+                        >
                           {total}
                         </td>
                       </tr>

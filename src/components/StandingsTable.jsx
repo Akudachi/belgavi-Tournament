@@ -50,7 +50,7 @@ export default function StandingsTable({
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] text-left text-sm">
+          <table className="w-full min-w-[660px] text-left text-sm">
             <thead>
               <tr className="border-b border-gold-500/20 bg-obsidian-900/90 text-[11px] font-condensed tracking-[0.18em] text-gold-300 uppercase">
                 <th className="py-3 pl-4 pr-2 sm:pl-6">#</th>
@@ -59,6 +59,7 @@ export default function StandingsTable({
                 <th className="py-3 px-2 text-center">WWCD</th>
                 <th className="py-3 px-2 text-center">Pos Pts</th>
                 <th className="py-3 px-2 text-center">Kills</th>
+                <th className="py-3 px-2 text-center">Pen</th>
                 <th className="py-3 px-2 text-center">Total</th>
                 <th className="py-3 pl-2 pr-4 text-right sm:pr-6">Status</th>
               </tr>
@@ -101,6 +102,13 @@ export default function StandingsTable({
                     <td className="py-3 px-2 text-center text-amber-200 tabular-nums font-semibold">{row.wwcd}</td>
                     <td className="py-3 px-2 text-center text-zinc-300 tabular-nums">{row.position_points}</td>
                     <td className="py-3 px-2 text-center text-zinc-300 tabular-nums">{row.kills}</td>
+                    <td className="py-3 px-2 text-center tabular-nums font-semibold">
+                      {(Number(row.penalty) || 0) > 0 ? (
+                        <span className="text-red-400">−{row.penalty}</span>
+                      ) : (
+                        <span className="text-zinc-600">0</span>
+                      )}
+                    </td>
                     <td className="py-3 px-2 text-center font-display text-lg tracking-wider text-gold-gradient tabular-nums">
                       {row.total_points}
                     </td>
@@ -121,7 +129,7 @@ export default function StandingsTable({
         </div>
       )}
       <div className="border-t border-gold-500/15 bg-obsidian-950/70 px-4 py-2.5 text-[11px] text-zinc-500 sm:px-6">
-        Tie-break order: Total Points → WWCD → Position Points → Kills.
+        Total = Kills + Position Points − Penalties (1 kill = 1 pt; 1st–7th = 10, 6, 5, 4, 3, 2, 1; 8th+ = 0). Tie-break: Total → WWCD → Position Points → Kills.
         {stage === 'GRAND_FINALS' && ' Grand Finals start from zero for all 16 teams.'}
       </div>
     </div>

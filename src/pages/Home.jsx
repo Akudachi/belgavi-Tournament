@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Instagram,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 import { ASSETS, TOURNAMENT } from '../lib/constants';
 import { apiFetch } from '../lib/api';
@@ -116,6 +117,14 @@ export default function Home() {
                 <Link to="/points" className="btn-outline-gold clip-angled-sm px-6 py-3.5 text-sm sm:text-base">
                   View Points Table
                 </Link>
+                <a
+                  href={ASSETS.ruleBookPdf}
+                  download="Belgavi-Battlegrounds-Official-Rule-Book.pdf"
+                  className="btn-outline-gold clip-angled-sm px-5 py-3.5 text-sm"
+                >
+                  <Download className="h-4 w-4" />
+                  Rule Book PDF
+                </a>
               </div>
 
               {/* Countdown + Slots Left */}

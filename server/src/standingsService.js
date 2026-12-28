@@ -87,7 +87,7 @@ export async function recalculateStageStandings(supabase, stage) {
   if (savedMatchIds.length > 0) {
     const { data: scoreRows, error: sErr } = await supabase
       .from('match_scores')
-      .select('match_id, team_id, wwcd, kills, position_points')
+      .select('match_id, team_id, wwcd, kills, position_points, penalty')
       .in('match_id', savedMatchIds);
     if (sErr) throw sErr;
     savedScores = scoreRows || [];
@@ -110,6 +110,7 @@ export async function recalculateStageStandings(supabase, stage) {
       wwcd: s.wwcd,
       kills: s.kills,
       position_points: s.position_points,
+      penalty: s.penalty,
       total_points: s.total_points,
       rank: s.rank,
       qualification_status: s.qualification_status,
@@ -217,6 +218,8 @@ export async function saveMatchScores({ supabase, adminUserId, stage, matchNumbe
     wwcd: Boolean(e.wwcd),
     kills: e.kills,
     position_points: e.positionPoints,
+    penalty: Number(e.penalty) || 0,
+    penalty_notes: e.penaltyNotes || null,
     updated_at: new Date().toISOString(),
   }));
 

@@ -19,6 +19,31 @@ export const TOURNAMENT_CONSTANTS = {
 
 export const STAGES = ['GROUP_A', 'GROUP_B', 'LCQ', 'GRAND_FINALS'];
 
+// Official Rule Book Scoring: 1 kill = 1 pt; 1st–7th = 10, 6, 5, 4, 3, 2, 1; 8th+ = 0
+export const PLACEMENT_POINTS = {
+  1: 10,
+  2: 6,
+  3: 5,
+  4: 4,
+  5: 3,
+  6: 2,
+  7: 1,
+};
+
+export function getPlacementPoints(placement) {
+  const rank = Number(placement);
+  if (!Number.isInteger(rank) || rank < 1) return 0;
+  return PLACEMENT_POINTS[rank] ?? 0;
+}
+
+export const PENALTY_PRESETS = [
+  { id: 'self_aid_desert', label: 'Self-aid kit (desert camo)', points: 10 },
+  { id: 'self_aid_green', label: 'Self-aid kit (green camo)', points: 20 },
+  { id: 'mortar', label: 'Mortar', points: 15 },
+  { id: 'rocket_launcher', label: 'Rocket launcher', points: 15 },
+  { id: 'other_illegal', label: 'Other prohibited gun/feature/advantage', points: 5 },
+];
+
 export const playerSchema = z.object({
   ign: z
     .string()
@@ -75,7 +100,9 @@ export const scoreEntrySchema = z.object({
   teamId: z.string().uuid('Invalid team ID'),
   wwcd: z.boolean().default(false),
   kills: z.number().int().min(0).max(100),
-  positionPoints: z.number().int().min(0).max(25),
+  positionPoints: z.number().int().min(0).max(10),
+  penalty: z.number().int().min(0).max(200).default(0),
+  penaltyNotes: z.string().trim().max(240).optional().nullable(),
 });
 
 export const saveMatchScoresSchema = z.object({
@@ -211,6 +238,7 @@ export function computeStageStandings(stage, eligibleTeams, savedScores, savedMa
       wwcd: 0,
       kills: 0,
       position_points: 0,
+      penalty: 0,
       total_points: 0,
       rank: 0,
       qualification_status: 'active',
@@ -223,11 +251,13 @@ export function computeStageStandings(stage, eligibleTeams, savedScores, savedMa
     if (!agg) continue;
     const kills = Number(row.kills) || 0;
     const pos = Number(row.position_points) || 0;
+    const penalty = Number(row.penalty) || 0;
     agg.matches_played += 1;
     agg.wwcd += row.wwcd ? 1 : 0;
     agg.kills += kills;
     agg.position_points += pos;
-    agg.total_points += kills + pos; // Always kills + position points
+    agg.penalty += penalty;
+    agg.total_points += kills + pos - penalty; // Official formula: kills + position points - penalty
   }
 
   const sorted = [...totals.values()].sort((a, b) => {

@@ -192,8 +192,10 @@ create table if not exists public.match_scores (
   team_id uuid not null references public.teams(id) on delete cascade,
   wwcd boolean not null default false,
   kills integer not null default 0 check (kills >= 0 and kills <= 100),
-  position_points integer not null default 0 check (position_points >= 0 and position_points <= 25),
-  total_points integer generated always as (kills + position_points) stored,
+  position_points integer not null default 0 check (position_points >= 0 and position_points <= 10),
+  penalty integer not null default 0 check (penalty >= 0 and penalty <= 200),
+  penalty_notes text,
+  total_points integer generated always as (kills + position_points - penalty) stored,
   updated_at timestamptz not null default now(),
   unique (match_id, team_id)
 );
@@ -211,6 +213,7 @@ create table if not exists public.stage_standings (
   wwcd integer not null default 0,
   kills integer not null default 0,
   position_points integer not null default 0,
+  penalty integer not null default 0,
   total_points integer not null default 0,
   rank integer not null default 0,
   qualification_status text not null default 'active' check (
@@ -496,6 +499,7 @@ select
   st.wwcd,
   st.kills,
   st.position_points,
+  st.penalty,
   st.total_points,
   st.qualification_status,
   st.is_provisional,

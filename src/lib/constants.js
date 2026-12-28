@@ -43,6 +43,7 @@ export const ASSETS = {
   posterHero: '/assets/poster-hero.jpg?v=2',
   posterRoadmap: '/assets/poster-roadmap.jpg?v=2',
   posterPrizes: '/assets/poster-prizes.jpg?v=2',
+  ruleBookPdf: '/assets/Belgavi-Battlegrounds-Official-Rule-Book.pdf',
 };
 
 export const POSTERS = [
@@ -66,43 +67,34 @@ export const POSTERS = [
   },
 ];
 
-// Placeholders ONLY — organiser will fill official rules later (no invented rules).
-export const RULES_PLACEHOLDERS = [
-  {
-    title: 'General & Eligibility',
-    items: [
-      '[Placeholder — Official eligibility, age, and BGMI client version rules will be published here by Team Farretic Esports.]',
-    ],
-  },
-  {
-    title: 'Squad & Roster Rules',
-    items: [
-      '[Placeholder — Official rules regarding roster lock, IGN/UID verification, and substitute usage will be added here.]',
-    ],
-  },
-  {
-    title: 'Lobby, Maps & Room Rules',
-    items: [
-      '[Placeholder — Official map order, lobby join window, and rematch criteria will be updated here.]',
-      'Room ID and Password are sent on WhatsApp to confirmed teams only — never posted on the website.',
-    ],
-  },
-  {
-    title: 'Scoring System',
-    items: [
-      '[Placeholder — Official placement points breakdown and per-kill point value will be added here.]',
-      'Match total is calculated automatically as Kills + Position Points. Tie-break order: Total → WWCD → Position Points → Kills.',
-    ],
-  },
-  {
-    title: 'Fair Play & Anti-Cheat',
-    items: [
-      '[Placeholder — Official device restrictions, screen/POV recording rules, and disqualification policies will be added here.]',
-    ],
-  },
+// Official Rule Book Scoring Tables (1 kill = 1 pt)
+export const PLACEMENT_TABLE = [
+  { placement: '1st', points: 10 },
+  { placement: '2nd', points: 6 },
+  { placement: '3rd', points: 5 },
+  { placement: '4th', points: 4 },
+  { placement: '5th', points: 3 },
+  { placement: '6th', points: 2 },
+  { placement: '7th', points: 1 },
+  { placement: '8th and below', points: 0 },
 ];
 
-// Placeholders ONLY — organiser will fill exact match start times later.
+export const PENALTY_ITEMS = [
+  { id: 'self_aid_desert', item: 'Self-aid kit (desert camouflage)', points: 10 },
+  { id: 'self_aid_green', item: 'Self-aid kit (green camouflage)', points: 20 },
+  { id: 'mortar', item: 'Mortar', points: 15 },
+  { id: 'rocket_launcher', item: 'Rocket launcher', points: 15 },
+  { id: 'other_illegal', item: 'Other prohibited gun, feature or illegal advantage', points: 5 },
+];
+
+// Official Rule Book Format Table
+export const FORMAT_TABLE = [
+  { stage: 'Group A', teams: '17', matches: '3', qualification: 'Top 6 to Finals, 11 to LCQ' },
+  { stage: 'Group B', teams: '17', matches: '3', qualification: 'Top 6 to Finals, 11 to LCQ' },
+  { stage: 'LCQ', teams: '22', matches: '3', qualification: 'Top 4 to Finals' },
+  { stage: 'Grand Finals', teams: '16', matches: '3', qualification: 'Top 3 win prizes' },
+];
+
 export const MATCH_TIMING_PLACEHOLDERS = [
   { stage: 'GROUP_A', label: 'Group A (Matches 1–3)', date: '22 Jan 2027', time: 'TBD (Placeholder)' },
   { stage: 'GROUP_B', label: 'Group B (Matches 1–3)', date: '22 Jan 2027', time: 'TBD (Placeholder)' },
