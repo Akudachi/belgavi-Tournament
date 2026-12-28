@@ -40,9 +40,9 @@ export const LOADING_QUOTES = [
 
 export const ASSETS = {
   logo: '/assets/logo-farretic.jpg',
-  posterHero: '/assets/poster-hero.jpg',
-  posterRoadmap: '/assets/poster-roadmap.jpg',
-  posterPrizes: '/assets/poster-prizes.jpg',
+  posterHero: '/assets/poster-hero.jpg?v=2',
+  posterRoadmap: '/assets/poster-roadmap.jpg?v=2',
+  posterPrizes: '/assets/poster-prizes.jpg?v=2',
 };
 
 export const POSTERS = [
