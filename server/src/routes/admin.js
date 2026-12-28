@@ -1,0 +1,513 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { requireAuth, requireAdmin } from '../auth.js';
+import { getSupabaseAdmin } from '../supabase.js';
+import {
+  TOURNAMENT_CONSTANTS,
+  assignGroupsRandomly,
+  buildGroupCsv,
+  saveMatchScoresSchema,
+} from '../tournamentLogic.js';
+import { sendAndLogTournamentEmail, retryEmailLog } from '../emailService.js';
+import { getEligibleTeamsForStage, saveMatchScores } from '../standingsService.js';
+
+const router = Router();
+
+// Every route under /api/admin requires verified Google auth + profiles.role === 'admin'
+router.use(requireAuth, requireAdmin);
+
+/**
+ * GET /api/admin/overview
+ * Counts of total, pending, confirmed, rejected, and slots left + settings.
+ */
+router.get('/overview', async (_req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const [{ data: settings }, { data: teams }, { count: failedEmails }] = await Promise.all([
+      supabase.from('tournament_settings').select('*').eq('id', 1).single(),
+      supabase.from('teams').select('id, status, group_name'),
+      supabase.from('email_logs').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
+    ]);
+
+    const list = teams || [];
+    const total = list.length;
+    const pending = list.filter((t) => t.status === 'pending').length;
+    const confirmed = list.filter((t) => t.status === 'confirmed').length;
+    const rejected = list.filter((t) => t.status === 'rejected').length;
+    const slotsHeld = pending + confirmed;
+    const maxTeams = settings?.max_teams ?? TOURNAMENT_CONSTANTS.MAX_TEAMS;
+    const slotsLeft = Math.max(0, maxTeams - slotsHeld);
+    const groupACount = list.filter((t) => t.status === 'confirmed' && t.group_name === 'A').length;
+    const groupBCount = list.filter((t) => t.status === 'confirmed' && t.group_name === 'B').length;
+
+    return res.json({
+      counts: {
+        total,
+        pending,
+        confirmed,
+        rejected,
+        slotsHeld,
+        slotsLeft,
+        maxTeams,
+        groupACount,
+        groupBCount,
+        failedEmails: failedEmails ?? 0,
+      },
+      settings,
+    });
+  } catch (err) {
+    console.error('[admin/overview] error:', err.message);
+    return res.status(500).json({ error: 'OVERVIEW_FAILED', message: 'Failed to load admin overview.' });
+  }
+});
+
+/**
+ * GET /api/admin/teams?search=&status=&group=
+ * Full team list including private phone, UTR, email, and players (admin ONLY).
+ */
+router.get('/teams', async (req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const status = String(req.query.status || '').trim();
+    const group = String(req.query.group || '').trim();
+
+    let query = supabase
+      .from('teams')
+      .select('id, captain_name, captain_email, leader_phone, team_name, utr, status, rejection_reason, group_name, current_stage, created_at, updated_at, players(id, slot_number, is_substitute, ign, uid)')
+      .order('created_at', { ascending: false });
+
+    if (['pending', 'confirmed', 'rejected'].includes(status)) {
+      query = query.eq('status', status);
+    }
+    if (['A', 'B'].includes(group)) {
+      query = query.eq('group_name', group);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    let teams = (data || []).map((t) => ({
+      ...t,
+      players: (t.players || []).sort((a, b) => a.slot_number - b.slot_number),
+    }));
+
+    if (search) {
+      teams = teams.filter((t) => {
+        const hay = [
+          t.team_name,
+          t.captain_name,
+          t.captain_email,
+          t.leader_phone,
+          t.utr,
+          ...t.players.map((p) => `${p.ign} ${p.uid}`),
+        ]
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(search);
+      });
+    }
+
+    return res.json({ teams });
+  } catch (err) {
+    console.error('[admin/teams] error:', err.message);
+    return res.status(500).json({ error: 'TEAMS_LOAD_FAILED', message: 'Failed to load teams.' });
+  }
+});
+
+/**
+ * POST /api/admin/teams/:id/confirm
+ */
+router.post('/teams/:id/confirm', async (req, res) => {
+  try {
+    const teamId = req.params.id;
+    const supabase = getSupabaseAdmin();
+
+    const { data: team, error: findErr } = await supabase
+      .from('teams')
+      .select('*')
+      .eq('id', teamId)
+      .single();
+    if (findErr || !team) {
+      return res.status(404).json({ error: 'TEAM_NOT_FOUND', message: 'Team not found.' });
+    }
+
+    const { data: updated, error: updErr } = await supabase
+      .from('teams')
+      .update({
+        status: 'confirmed',
+        rejection_reason: null,
+        current_stage: team.current_stage === 'pending_verification' || team.current_stage === 'rejected'
+          ? 'group_stage'
+          : team.current_stage,
+        reviewed_by: req.user.id,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', teamId)
+      .select()
+      .single();
+
+    if (updErr) throw updErr;
+
+    const emailLog = await sendAndLogTournamentEmail({
+      supabase,
+      teamId: updated.id,
+      recipientEmail: updated.captain_email,
+      eventType: 'team_confirmed',
+      payload: {
+        teamName: updated.team_name,
+        captainName: updated.captain_name,
+      },
+    });
+
+    return res.json({ team: updated, emailLog });
+  } catch (err) {
+    console.error('[admin/confirm] error:', err.message);
+    return res.status(500).json({ error: 'CONFIRM_FAILED', message: 'Could not confirm team.' });
+  }
+});
+
+/**
+ * POST /api/admin/teams/:id/reject
+ */
+router.post('/teams/:id/reject', async (req, res) => {
+  try {
+    const schema = z.object({
+      reason: z.string().trim().min(5, 'Provide a clear rejection reason (at least 5 characters)').max(500),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'INVALID_REASON', message: parsed.error.issues[0]?.message });
+    }
+
+    const teamId = req.params.id;
+    const supabase = getSupabaseAdmin();
+
+    const { data: settings } = await supabase
+      .from('tournament_settings')
+      .select('groups_locked')
+      .eq('id', 1)
+      .single();
+
+    const { data: updated, error: updErr } = await supabase
+      .from('teams')
+      .update({
+        status: 'rejected',
+        rejection_reason: parsed.data.reason,
+        group_name: settings?.groups_locked ? undefined : null,
+        current_stage: 'rejected',
+        reviewed_by: req.user.id,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', teamId)
+      .select()
+      .single();
+
+    if (updErr || !updated) {
+      return res.status(404).json({ error: 'TEAM_NOT_FOUND', message: 'Team not found.' });
+    }
+
+    const emailLog = await sendAndLogTournamentEmail({
+      supabase,
+      teamId: updated.id,
+      recipientEmail: updated.captain_email,
+      eventType: 'team_rejected',
+      payload: {
+        teamName: updated.team_name,
+        captainName: updated.captain_name,
+        reason: parsed.data.reason,
+      },
+    });
+
+    return res.json({ team: updated, emailLog });
+  } catch (err) {
+    console.error('[admin/reject] error:', err.message);
+    return res.status(500).json({ error: 'REJECT_FAILED', message: 'Could not reject team.' });
+  }
+});
+
+/**
+ * POST /api/admin/groups/assign-manual
+ * Manually assign a confirmed team to Group A, Group B, or null (if not locked).
+ */
+router.post('/groups/assign-manual', async (req, res) => {
+  try {
+    const schema = z.object({
+      teamId: z.string().uuid(),
+      groupName: z.enum(['A', 'B']).nullable(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'INVALID_INPUT', message: 'Invalid team or group.' });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: settings } = await supabase.from('tournament_settings').select('groups_locked, group_a_size, group_b_size').eq('id', 1).single();
+    if (settings?.groups_locked) {
+      return res.status(409).json({ error: 'GROUPS_LOCKED', message: 'Groups are locked and cannot be modified.' });
+    }
+
+    const { data: team } = await supabase.from('teams').select('id, status, group_name').eq('id', parsed.data.teamId).single();
+    if (!team || team.status !== 'confirmed') {
+      return res.status(400).json({ error: 'NOT_CONFIRMED', message: 'Only confirmed teams can be assigned to a group.' });
+    }
+
+    if (parsed.data.groupName) {
+      const cap = parsed.data.groupName === 'A' ? (settings?.group_a_size ?? 17) : (settings?.group_b_size ?? 17);
+      const { count } = await supabase
+        .from('teams')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', 'confirmed')
+        .eq('group_name', parsed.data.groupName)
+        .neq('id', team.id);
+
+      if ((count ?? 0) >= cap) {
+        return res.status(409).json({
+          error: 'GROUP_FULL',
+          message: `Group ${parsed.data.groupName} already has ${cap} teams.`,
+        });
+      }
+    }
+
+    const { data: updated, error } = await supabase
+      .from('teams')
+      .update({ group_name: parsed.data.groupName })
+      .eq('id', team.id)
+      .select()
+      .single();
+    if (error) throw error;
+
+    return res.json({ team: updated });
+  } catch (err) {
+    console.error('[admin/groups/assign-manual] error:', err.message);
+    return res.status(500).json({ error: 'ASSIGN_FAILED', message: 'Failed to assign group.' });
+  }
+});
+
+/**
+ * POST /api/admin/groups/auto-assign
+ * Randomly splits confirmed teams evenly into Group A (17) and Group B (17).
+ */
+router.post('/groups/auto-assign', async (_req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data: settings } = await supabase.from('tournament_settings').select('groups_locked, group_a_size').eq('id', 1).single();
+    if (settings?.groups_locked) {
+      return res.status(409).json({ error: 'GROUPS_LOCKED', message: 'Groups are locked and cannot be reassigned.' });
+    }
+
+    const groupSize = settings?.group_a_size ?? TOURNAMENT_CONSTANTS.GROUP_SIZE;
+    const { data: confirmedTeams, error } = await supabase
+      .from('teams')
+      .select('id')
+      .eq('status', 'confirmed');
+    if (error) throw error;
+
+    if (!confirmedTeams || confirmedTeams.length !== groupSize * 2) {
+      return res.status(400).json({
+        error: 'NEED_EXACT_CONFIRMED_COUNT',
+        message: `Auto-assign requires exactly ${groupSize * 2} confirmed teams (currently ${confirmedTeams?.length || 0}).`,
+      });
+    }
+
+    const { groupA, groupB } = assignGroupsRandomly(
+      confirmedTeams.map((t) => t.id),
+      groupSize,
+    );
+
+    const [{ error: errA }, { error: errB }] = await Promise.all([
+      supabase.from('teams').update({ group_name: 'A', current_stage: 'group_stage' }).in('id', groupA),
+      supabase.from('teams').update({ group_name: 'B', current_stage: 'group_stage' }).in('id', groupB),
+    ]);
+
+    if (errA || errB) throw errA || errB;
+
+    return res.json({ message: 'Groups A and B randomly assigned (17 each).', groupACount: groupA.length, groupBCount: groupB.length });
+  } catch (err) {
+    console.error('[admin/groups/auto-assign] error:', err.message);
+    return res.status(500).json({ error: 'AUTO_ASSIGN_FAILED', message: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/groups/lock
+ * Permanently locks Group A and Group B assignments.
+ */
+router.post('/groups/lock', async (_req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data: settings } = await supabase.from('tournament_settings').select('group_a_size, group_b_size').eq('id', 1).single();
+    const [{ count: countA }, { count: countB }] = await Promise.all([
+      supabase.from('teams').select('id', { count: 'exact', head: true }).eq('status', 'confirmed').eq('group_name', 'A'),
+      supabase.from('teams').select('id', { count: 'exact', head: true }).eq('status', 'confirmed').eq('group_name', 'B'),
+    ]);
+
+    if ((countA ?? 0) !== (settings?.group_a_size ?? 17) || (countB ?? 0) !== (settings?.group_b_size ?? 17)) {
+      return res.status(400).json({
+        error: 'GROUPS_INCOMPLETE',
+        message: `Both groups must have 17 confirmed teams before locking (Group A: ${countA ?? 0}, Group B: ${countB ?? 0}).`,
+      });
+    }
+
+    const { error } = await supabase
+      .from('tournament_settings')
+      .update({ groups_locked: true, groups_locked_at: new Date().toISOString() })
+      .eq('id', 1);
+    if (error) throw error;
+
+    return res.json({ message: 'Groups A & B are now locked.', groupsLocked: true });
+  } catch (err) {
+    console.error('[admin/groups/lock] error:', err.message);
+    return res.status(500).json({ error: 'LOCK_FAILED', message: 'Failed to lock groups.' });
+  }
+});
+
+/**
+ * GET /api/admin/export-captains?group=A|B|ALL
+ * Downloads CSV of captain names, phone numbers & emails by group (formula-injection safe).
+ */
+router.get('/export-captains', async (req, res) => {
+  try {
+    const group = String(req.query.group || 'ALL').toUpperCase();
+    const supabase = getSupabaseAdmin();
+
+    let query = supabase
+      .from('teams')
+      .select('group_name, team_name, captain_name, leader_phone, captain_email, status, current_stage')
+      .eq('status', 'confirmed')
+      .order('group_name', { ascending: true })
+      .order('team_name', { ascending: true });
+
+    if (group === 'A' || group === 'B') {
+      query = query.eq('group_name', group);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const csv = buildGroupCsv(data || []);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="belgavi-battlegrounds-group-${group.toLowerCase()}.csv"`);
+    return res.send(`\uFEFF${csv}`);
+  } catch (err) {
+    console.error('[admin/export-captains] error:', err.message);
+    return res.status(500).json({ error: 'EXPORT_FAILED', message: 'Could not export CSV.' });
+  }
+});
+
+/**
+ * GET /api/admin/scores/sheet?stage=GROUP_A&matchNumber=1
+ * Returns the eligible teams, existing scores (if editing), and lock state for a match.
+ */
+router.get('/scores/sheet', async (req, res) => {
+  try {
+    const stage = String(req.query.stage || 'GROUP_A').toUpperCase();
+    const matchNumber = Number(req.query.matchNumber || 1);
+    if (!['GROUP_A', 'GROUP_B', 'LCQ', 'GRAND_FINALS'].includes(stage) || ![1, 2, 3].includes(matchNumber)) {
+      return res.status(400).json({ error: 'INVALID_MATCH', message: 'Invalid stage or match number.' });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const eligibleTeams = await getEligibleTeamsForStage(supabase, stage);
+
+    const { data: match } = await supabase
+      .from('matches')
+      .select('*')
+      .eq('stage', stage)
+      .eq('match_number', matchNumber)
+      .single();
+
+    let existingScores = [];
+    if (match) {
+      const { data: scoreRows } = await supabase
+        .from('match_scores')
+        .select('team_id, wwcd, kills, position_points, total_points')
+        .eq('match_id', match.id);
+      existingScores = scoreRows || [];
+    }
+
+    return res.json({
+      stage,
+      matchNumber,
+      match,
+      eligibleTeams,
+      existingScores,
+    });
+  } catch (err) {
+    console.error('[admin/scores/sheet] error:', err.message);
+    return res.status(500).json({ error: 'SHEET_LOAD_FAILED', message: 'Could not load score entry sheet.' });
+  }
+});
+
+/**
+ * PUT /api/admin/scores
+ * Saves or edits a match's complete score entries, recalculates standings & locks prior stages.
+ */
+router.put('/scores', async (req, res) => {
+  try {
+    const parsed = saveMatchScoresSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message || 'Invalid score payload.',
+      });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const standings = await saveMatchScores({
+      supabase,
+      adminUserId: req.user.id,
+      ...parsed.data,
+    });
+
+    return res.json({
+      message: `${parsed.data.stage} Match ${parsed.data.matchNumber} saved and standings recalculated.`,
+      standings,
+    });
+  } catch (err) {
+    const status = err.status || 500;
+    return res.status(status).json({
+      error: err.message || 'SCORES_SAVE_FAILED',
+      message: err.userMessage || 'Could not save match scores.',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/email-logs
+ */
+router.get('/email-logs', async (_req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from('email_logs')
+      .select('id, team_id, recipient_email, event_type, provider, provider_message_id, status, attempts, error_message, created_at, updated_at')
+      .order('created_at', { ascending: false })
+      .limit(150);
+
+    if (error) throw error;
+    return res.json({ logs: data || [] });
+  } catch (err) {
+    console.error('[admin/email-logs] error:', err.message);
+    return res.status(500).json({ error: 'EMAIL_LOGS_FAILED', message: 'Could not load email logs.' });
+  }
+});
+
+/**
+ * POST /api/admin/email-logs/:id/retry
+ */
+router.post('/email-logs/:id/retry', async (req, res) => {
+  try {
+    const supabase = getSupabaseAdmin();
+    const updated = await retryEmailLog({ supabase, logId: req.params.id });
+    return res.json({ log: updated });
+  } catch (err) {
+    if (err.message === 'EMAIL_LOG_NOT_FOUND') {
+      return res.status(404).json({ error: 'NOT_FOUND', message: 'Email log not found.' });
+    }
+    console.error('[admin/email-logs/retry] error:', err.message);
+    return res.status(500).json({ error: 'RETRY_FAILED', message: 'Could not retry email.' });
+  }
+});
+
+export default router;
