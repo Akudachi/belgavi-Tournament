@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignGroupsRandomly, buildGroupCsv, csvEscape } from '../src/tournamentLogic.js';
+import {
+  AVAILABLE_ROOM_SLOTS,
+  EXCLUDED_ROOM_SLOTS,
+  assignGroupsRandomly,
+  assignRoomSlots,
+  buildGroupCsv,
+  csvEscape,
+} from '../src/tournamentLogic.js';
 import { sendAndLogTournamentEmail, retryEmailLog } from '../src/emailService.js';
 
 function createMockEmailDb() {
@@ -67,11 +74,50 @@ test('assignGroupsRandomly splits 34 teams into disjoint Group A (17) and Group 
   assert.throws(() => assignGroupsRandomly(ids.slice(0, 30), 17));
 });
 
-test('buildGroupCsv exports captains and prevents formula injection', () => {
+test('assignRoomSlots excludes BGMI slots 1, 2, 25 and gives unique slots in 3–24', () => {
+  assert.deepEqual(EXCLUDED_ROOM_SLOTS, [1, 2, 25]);
+  assert.equal(AVAILABLE_ROOM_SLOTS.length, 22);
+  assert.equal(AVAILABLE_ROOM_SLOTS[0], 3);
+  assert.equal(AVAILABLE_ROOM_SLOTS[21], 24);
+  assert.equal(AVAILABLE_ROOM_SLOTS.includes(1), false);
+  assert.equal(AVAILABLE_ROOM_SLOTS.includes(2), false);
+  assert.equal(AVAILABLE_ROOM_SLOTS.includes(25), false);
+
+  const ids17 = Array.from({ length: 17 }, (_, i) => `t-${i + 1}`);
+  const seq = assignRoomSlots(ids17, 'sequential_random');
+  assert.equal(seq.length, 17);
+  assert.equal(new Set(seq.map((s) => s.roomSlot)).size, 17);
+  assert.deepEqual(
+    seq.map((s) => s.roomSlot).sort((a, b) => a - b),
+    Array.from({ length: 17 }, (_, i) => i + 3),
+  );
+
+  const spread = assignRoomSlots(ids17, 'random_spread');
+  assert.equal(new Set(spread.map((s) => s.roomSlot)).size, 17);
+  for (const s of spread) {
+    assert.ok(s.roomSlot >= 3 && s.roomSlot <= 24);
+  }
+
+  const alpha = assignRoomSlots(ids17, 'alphabetical');
+  assert.equal(alpha[0].teamId, 't-1');
+  assert.equal(alpha[0].roomSlot, 3);
+  assert.equal(alpha[16].roomSlot, 19);
+
+  // LCQ exact 22 teams fits cleanly in slots 3–24
+  const ids22 = Array.from({ length: 22 }, (_, i) => `l-${i + 1}`);
+  const lcqSlots = assignRoomSlots(ids22, 'sequential_random');
+  assert.equal(new Set(lcqSlots.map((s) => s.roomSlot)).size, 22);
+
+  // More than 22 teams throws cleanly
+  assert.throws(() => assignRoomSlots([...ids22, 'overflow'], 'sequential_random'));
+});
+
+test('buildGroupCsv exports captains including Room Slot and prevents formula injection', () => {
   assert.equal(csvEscape('=SUM(A1:A2)'), "'=SUM(A1:A2)");
   const csv = buildGroupCsv([
     {
       group_name: 'A',
+      room_slot: 5,
       team_name: '=HackedTeam',
       captain_name: 'Rohan, Jr.',
       leader_phone: '9945720256',
@@ -80,6 +126,8 @@ test('buildGroupCsv exports captains and prevents formula injection', () => {
       current_stage: 'group_stage',
     },
   ]);
+  assert.match(csv, /Room Slot/);
+  assert.match(csv, /,5,/);
   assert.match(csv, /'=HackedTeam/);
   assert.match(csv, /"Rohan, Jr\."/);
   assert.match(csv, /9945720256/);

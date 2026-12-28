@@ -128,7 +128,7 @@ export default function MyTeam() {
           )}
 
           {/* Core Status Cards */}
-          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border border-gold-500/25 bg-obsidian-950 p-4">
               <p className="text-[11px] uppercase tracking-widest text-zinc-500">Current Stage</p>
               <p className="mt-1 font-condensed text-2xl tracking-wider text-gold-100 uppercase">
@@ -139,6 +139,12 @@ export default function MyTeam() {
               <p className="text-[11px] uppercase tracking-widest text-zinc-500">Assigned Group</p>
               <p className="mt-1 font-condensed text-2xl tracking-wider text-gold-100 uppercase">
                 {team.group_name ? `Group ${team.group_name}` : 'Not Assigned Yet'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-gold-400/40 bg-gold-500/10 p-4">
+              <p className="text-[11px] uppercase tracking-widest text-gold-300">BGMI Room Slot</p>
+              <p className="mt-1 font-display text-2xl tracking-wider text-gold-gradient">
+                {team.room_slot ? `Slot #${team.room_slot}` : 'TBD'}
               </p>
             </div>
             <div className="rounded-lg border border-gold-500/25 bg-obsidian-950 p-4">
@@ -222,14 +228,21 @@ export default function MyTeam() {
                 {groupTeams.map((gt, idx) => (
                   <div
                     key={gt.id}
-                    className={`flex items-center gap-2.5 rounded-md border px-3 py-2 text-sm ${
+                    className={`flex items-center justify-between gap-2.5 rounded-md border px-3 py-2 text-sm ${
                       gt.id === team.id
                         ? 'border-gold-400/70 bg-gold-500/15 text-gold-100 font-semibold'
                         : 'border-gold-500/15 bg-obsidian-950/70 text-zinc-300'
                     }`}
                   >
-                    <span className="w-5 text-xs text-gold-400 tabular-nums">{idx + 1}.</span>
-                    <span className="truncate">{gt.team_name}</span>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-5 text-xs text-gold-400 tabular-nums">{idx + 1}.</span>
+                      <span className="truncate">{gt.team_name}</span>
+                    </div>
+                    {gt.room_slot && (
+                      <span className="shrink-0 rounded border border-gold-400/40 bg-obsidian-950 px-2 py-0.5 text-[10px] font-semibold text-gold-300 tabular-nums">
+                        Slot {gt.room_slot}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

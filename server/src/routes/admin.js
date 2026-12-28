@@ -4,7 +4,9 @@ import { requireAuth, requireAdmin } from '../auth.js';
 import { getSupabaseAdmin } from '../supabase.js';
 import {
   TOURNAMENT_CONSTANTS,
+  AVAILABLE_ROOM_SLOTS,
   assignGroupsRandomly,
+  assignRoomSlots,
   buildGroupCsv,
   saveMatchScoresSchema,
 } from '../tournamentLogic.js';
@@ -74,7 +76,7 @@ router.get('/teams', async (req, res) => {
 
     let query = supabase
       .from('teams')
-      .select('id, captain_name, captain_email, leader_phone, team_name, utr, status, rejection_reason, group_name, current_stage, created_at, updated_at, players(id, slot_number, is_substitute, ign, uid)')
+      .select('id, captain_name, captain_email, leader_phone, team_name, utr, status, rejection_reason, group_name, room_slot, current_stage, created_at, updated_at, players(id, slot_number, is_substitute, ign, uid)')
       .order('created_at', { ascending: false });
 
     if (['pending', 'confirmed', 'rejected'].includes(status)) {
@@ -195,6 +197,7 @@ router.post('/teams/:id/reject', async (req, res) => {
         status: 'rejected',
         rejection_reason: parsed.data.reason,
         group_name: settings?.groups_locked ? undefined : null,
+        room_slot: settings?.groups_locked ? undefined : null,
         current_stage: 'rejected',
         reviewed_by: req.user.id,
         reviewed_at: new Date().toISOString(),
@@ -271,7 +274,10 @@ router.post('/groups/assign-manual', async (req, res) => {
 
     const { data: updated, error } = await supabase
       .from('teams')
-      .update({ group_name: parsed.data.groupName })
+      .update({
+        group_name: parsed.data.groupName,
+        room_slot: team.group_name !== parsed.data.groupName ? null : undefined,
+      })
       .eq('id', team.id)
       .select()
       .single();
@@ -316,16 +322,213 @@ router.post('/groups/auto-assign', async (_req, res) => {
     );
 
     const [{ error: errA }, { error: errB }] = await Promise.all([
-      supabase.from('teams').update({ group_name: 'A', current_stage: 'group_stage' }).in('id', groupA),
-      supabase.from('teams').update({ group_name: 'B', current_stage: 'group_stage' }).in('id', groupB),
+      supabase.from('teams').update({ group_name: 'A', room_slot: null, current_stage: 'group_stage' }).in('id', groupA),
+      supabase.from('teams').update({ group_name: 'B', room_slot: null, current_stage: 'group_stage' }).in('id', groupB),
     ]);
 
     if (errA || errB) throw errA || errB;
 
-    return res.json({ message: 'Groups A and B randomly assigned (17 each).', groupACount: groupA.length, groupBCount: groupB.length });
+    return res.json({ message: 'Groups A and B randomly assigned (17 each). Now assign BGMI room slots (3–24).', groupACount: groupA.length, groupBCount: groupB.length });
   } catch (err) {
     console.error('[admin/groups/auto-assign] error:', err.message);
     return res.status(500).json({ error: 'AUTO_ASSIGN_FAILED', message: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/groups/assign-slot
+ * Manually assign a BGMI room slot (3–24; slots 1, 2, 25 excluded) to a team within its group.
+ */
+router.post('/groups/assign-slot', async (req, res) => {
+  try {
+    const schema = z.object({
+      teamId: z.string().uuid(),
+      roomSlot: z.number().int().min(3).max(24).nullable(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'INVALID_SLOT',
+        message: 'Choose a valid BGMI room slot between 3 and 24 (slots 1, 2, and 25 are excluded).',
+      });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: team } = await supabase
+      .from('teams')
+      .select('id, status, group_name')
+      .eq('id', parsed.data.teamId)
+      .single();
+
+    if (!team || team.status !== 'confirmed' || !team.group_name) {
+      return res.status(400).json({
+        error: 'GROUP_REQUIRED',
+        message: 'Assign the team to Group A or Group B first before setting a room slot.',
+      });
+    }
+
+    if (parsed.data.roomSlot !== null) {
+      const { data: taken } = await supabase
+        .from('teams')
+        .select('id, team_name')
+        .eq('status', 'confirmed')
+        .eq('group_name', team.group_name)
+        .eq('room_slot', parsed.data.roomSlot)
+        .neq('id', team.id)
+        .maybeSingle();
+
+      if (taken) {
+        return res.status(409).json({
+          error: 'SLOT_ALREADY_TAKEN',
+          message: `Slot ${parsed.data.roomSlot} in Group ${team.group_name} is already assigned to ${taken.team_name}.`,
+        });
+      }
+    }
+
+    const { data: updated, error } = await supabase
+      .from('teams')
+      .update({ room_slot: parsed.data.roomSlot })
+      .eq('id', team.id)
+      .select()
+      .single();
+    if (error) throw error;
+
+    return res.json({ team: updated });
+  } catch (err) {
+    console.error('[admin/groups/assign-slot] error:', err.message);
+    return res.status(500).json({ error: 'SLOT_ASSIGN_FAILED', message: 'Failed to update room slot.' });
+  }
+});
+
+/**
+ * POST /api/admin/groups/auto-assign-slots
+ * Auto-assigns BGMI room slots (3–24, excluding 1, 2, 25) for Group A, Group B, or BOTH.
+ */
+router.post('/groups/auto-assign-slots', async (req, res) => {
+  try {
+    const schema = z.object({
+      group: z.enum(['A', 'B', 'ALL']).default('ALL'),
+      mode: z.enum(['sequential_random', 'random_spread', 'alphabetical']).default('sequential_random'),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'INVALID_INPUT', message: 'Invalid slot assignment options.' });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const targetGroups = parsed.data.group === 'ALL' ? ['A', 'B'] : [parsed.data.group];
+    const summary = {};
+
+    for (const grp of targetGroups) {
+      const { data: teams, error } = await supabase
+        .from('teams')
+        .select('id, team_name')
+        .eq('status', 'confirmed')
+        .eq('group_name', grp)
+        .order('team_name', { ascending: true });
+      if (error) throw error;
+
+      if (!teams || teams.length === 0) {
+        summary[grp] = 0;
+        continue;
+      }
+
+      if (teams.length > AVAILABLE_ROOM_SLOTS.length) {
+        return res.status(400).json({
+          error: 'TOO_MANY_TEAMS',
+          message: `Group ${grp} has ${teams.length} teams, exceeding the ${AVAILABLE_ROOM_SLOTS.length} available slots (3–24).`,
+        });
+      }
+
+      // Clear existing slots for this group first so unique index never conflicts mid-update
+      const { error: clearErr } = await supabase
+        .from('teams')
+        .update({ room_slot: null })
+        .eq('status', 'confirmed')
+        .eq('group_name', grp);
+      if (clearErr) throw clearErr;
+
+      const assignments = assignRoomSlots(
+        teams.map((t) => t.id),
+        parsed.data.mode,
+      );
+
+      for (const a of assignments) {
+        const { error: uErr } = await supabase
+          .from('teams')
+          .update({ room_slot: a.roomSlot })
+          .eq('id', a.teamId);
+        if (uErr) throw uErr;
+      }
+
+      summary[grp] = assignments.length;
+    }
+
+    return res.json({
+      message: `Assigned BGMI room slots (3–24, excluding 1, 2, 25) cleanly. Group(s): ${Object.entries(summary).map(([g, c]) => `${g}: ${c}`).join(', ')}.`,
+      summary,
+    });
+  } catch (err) {
+    console.error('[admin/groups/auto-assign-slots] error:', err.message);
+    return res.status(500).json({ error: 'AUTO_SLOT_FAILED', message: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/reset-registrations
+ * DANGER: Clears past registrations, players, scores, standings, and email logs
+ * while keeping admin profiles, tournament rules/timings, and the 12 match rows.
+ * Requires exact confirmation string "RESET".
+ */
+router.post('/reset-registrations', async (req, res) => {
+  try {
+    const schema = z.object({
+      confirmText: z.literal('RESET'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'CONFIRMATION_REQUIRED',
+        message: 'Type RESET exactly to clear all past registrations.',
+      });
+    }
+
+    const supabase = getSupabaseAdmin();
+
+    // Delete in safe dependency order
+    const { error: scErr } = await supabase.from('match_scores').delete().not('id', 'is', null);
+    if (scErr) throw scErr;
+
+    const { error: stErr } = await supabase.from('stage_standings').delete().not('team_id', 'is', null);
+    if (stErr) throw stErr;
+
+    const { error: elErr } = await supabase.from('email_logs').delete().not('id', 'is', null);
+    if (elErr) throw elErr;
+
+    const { error: plErr } = await supabase.from('players').delete().not('id', 'is', null);
+    if (plErr) throw plErr;
+
+    const { error: tmErr } = await supabase.from('teams').delete().not('id', 'is', null);
+    if (tmErr) throw tmErr;
+
+    const { error: mtErr } = await supabase
+      .from('matches')
+      .update({ is_saved: false, is_locked: false, saved_at: null, saved_by: null })
+      .not('id', 'is', null);
+    if (mtErr) throw mtErr;
+
+    const { error: setErr } = await supabase
+      .from('tournament_settings')
+      .update({ groups_locked: false, groups_locked_at: null, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+    if (setErr) throw setErr;
+
+    return res.json({
+      message: 'All past registrations, scores, standings, and email logs have been cleared. Slots reset to 34 / 34.',
+    });
+  } catch (err) {
+    console.error('[admin/reset-registrations] error:', err.message);
+    return res.status(500).json({ error: 'RESET_FAILED', message: 'Failed to reset registrations.' });
   }
 });
 
@@ -373,9 +576,10 @@ router.get('/export-captains', async (req, res) => {
 
     let query = supabase
       .from('teams')
-      .select('group_name, team_name, captain_name, leader_phone, captain_email, status, current_stage')
+      .select('group_name, room_slot, team_name, captain_name, leader_phone, captain_email, status, current_stage')
       .eq('status', 'confirmed')
       .order('group_name', { ascending: true })
+      .order('room_slot', { ascending: true, nullsFirst: false })
       .order('team_name', { ascending: true });
 
     if (group === 'A' || group === 'B') {

@@ -19,6 +19,48 @@ export const TOURNAMENT_CONSTANTS = {
 
 export const STAGES = ['GROUP_A', 'GROUP_B', 'LCQ', 'GRAND_FINALS'];
 
+// BGMI custom room has 25 slots; slots 1, 2, and 25 are excluded (reserved/overflow).
+// Available pool: 3..24 (22 playable slots — fits 17/group & 22 LCQ teams cleanly).
+export const EXCLUDED_ROOM_SLOTS = [1, 2, 25];
+export const AVAILABLE_ROOM_SLOTS = Array.from({ length: 22 }, (_, i) => i + 3); // [3..24]
+
+/**
+ * Assigns unique BGMI room slots (3–24, excluding 1, 2, 25) to a list of team IDs.
+ * - mode: 'sequential_random' -> shuffles teams randomly, fills consecutive slots 3..3+N-1 (cleanest in BGMI lobby)
+ * - mode: 'random_spread'     -> shuffles slots across all 3..24 randomly
+ * - mode: 'alphabetical'      -> keeps incoming order (e.g. alphabetical) into 3..3+N-1
+ */
+export function assignRoomSlots(teamIds, mode = 'sequential_random') {
+  if (!Array.isArray(teamIds)) {
+    throw new Error('teamIds must be an array');
+  }
+  if (teamIds.length > AVAILABLE_ROOM_SLOTS.length) {
+    throw new Error(`Maximum ${AVAILABLE_ROOM_SLOTS.length} playable slots (3–24) available, got ${teamIds.length} teams`);
+  }
+
+  const shuffle = (arr) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = crypto.randomInt(0, i + 1);
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  if (mode === 'alphabetical') {
+    return teamIds.map((teamId, idx) => ({ teamId, roomSlot: AVAILABLE_ROOM_SLOTS[idx] }));
+  }
+
+  if (mode === 'random_spread') {
+    const slotPool = shuffle(AVAILABLE_ROOM_SLOTS);
+    return teamIds.map((teamId, idx) => ({ teamId, roomSlot: slotPool[idx] }));
+  }
+
+  // Default: sequential_random (random teams placed cleanly in consecutive slots 3, 4, 5...)
+  const shuffledTeams = shuffle(teamIds);
+  return shuffledTeams.map((teamId, idx) => ({ teamId, roomSlot: AVAILABLE_ROOM_SLOTS[idx] }));
+}
+
 // Official Rule Book Scoring: 1 kill = 1 pt; 1st–7th = 10, 6, 5, 4, 3, 2, 1; 8th+ = 0
 export const PLACEMENT_POINTS = {
   1: 10,
@@ -301,9 +343,10 @@ export function csvEscape(value) {
 }
 
 export function buildGroupCsv(teams) {
-  const headers = ['Group', 'Team Name', 'Captain Name', 'Captain Phone', 'Captain Email', 'Status', 'Current Stage'];
+  const headers = ['Group', 'Room Slot', 'Team Name', 'Captain Name', 'Captain Phone', 'Captain Email', 'Status', 'Current Stage'];
   const rows = teams.map((t) => [
     t.group_name ?? 'Unassigned',
+    t.room_slot ?? 'TBD',
     t.team_name,
     t.captain_name,
     t.leader_phone,

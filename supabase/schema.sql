@@ -90,6 +90,7 @@ create table if not exists public.teams (
   status text not null default 'pending' check (status in ('pending', 'confirmed', 'rejected')),
   rejection_reason text,
   group_name text check (group_name in ('A', 'B')),
+  room_slot integer check (room_slot is null or room_slot between 3 and 24),
   current_stage text not null default 'pending_verification' check (
     current_stage in (
       'pending_verification',
@@ -119,6 +120,10 @@ create unique index if not exists teams_unique_active_utr_idx
 create index if not exists teams_status_idx on public.teams (status);
 create index if not exists teams_group_idx on public.teams (group_name);
 create index if not exists teams_stage_idx on public.teams (current_stage);
+
+create unique index if not exists teams_unique_group_room_slot_idx
+  on public.teams (group_name, room_slot)
+  where status = 'confirmed' and group_name is not null and room_slot is not null;
 
 -- -----------------------------------------------------------------------------
 -- 4. PLAYERS (4 required + 1 optional substitute per team)
@@ -483,6 +488,7 @@ select
   id,
   team_name,
   group_name,
+  room_slot,
   status,
   current_stage
 from public.teams

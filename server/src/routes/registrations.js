@@ -101,7 +101,7 @@ router.get('/my-team', requireAuth, async (req, res) => {
 
     const { data: team, error: teamErr } = await supabase
       .from('teams')
-      .select('id, captain_name, captain_email, leader_phone, team_name, utr, status, rejection_reason, group_name, current_stage, created_at, updated_at')
+      .select('id, captain_name, captain_email, leader_phone, team_name, utr, status, rejection_reason, group_name, room_slot, current_stage, created_at, updated_at')
       .eq('captain_user_id', req.user.id)
       .maybeSingle();
 
@@ -130,8 +130,9 @@ router.get('/my-team', requireAuth, async (req, res) => {
       team.group_name
         ? supabase
             .from('public_teams')
-            .select('id, team_name, group_name, current_stage')
+            .select('id, team_name, group_name, room_slot, current_stage')
             .eq('group_name', team.group_name)
+            .order('room_slot', { ascending: true, nullsFirst: false })
             .order('team_name', { ascending: true })
         : Promise.resolve({ data: [] }),
     ]);

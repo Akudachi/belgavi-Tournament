@@ -13,9 +13,14 @@ import {
   Loader2,
   AlertTriangle,
   Save,
+  Trash2,
+  Copy,
+  Hash,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { STAGE_LABELS, PLACEMENT_TABLE, PENALTY_ITEMS } from '../lib/constants';
+
+const AVAILABLE_ROOM_SLOTS = Array.from({ length: 22 }, (_, i) => i + 3); // 3..24 (1, 2, 25 excluded)
 
 const ADMIN_TABS = [
   { id: 'teams', label: 'Teams & Approvals', icon: Users },
@@ -47,6 +52,12 @@ export default function Admin() {
   const [sheetData, setSheetData] = useState(null);
   const [scoreRows, setScoreRows] = useState({});
   const [savingScores, setSavingScores] = useState(false);
+
+  // Room slots & Reset modal state
+  const [slotMode, setSlotMode] = useState('sequential_random');
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
 
   const flash = (msg) => {
     setError('');
@@ -189,6 +200,81 @@ export default function Admin() {
     }
   };
 
+  const handleManualSlot = async (teamId, rawSlot) => {
+    setBusyId(teamId);
+    setError('');
+    try {
+      const roomSlot = rawSlot === '' ? null : Number(rawSlot);
+      await apiFetch('/api/admin/groups/assign-slot', {
+        method: 'POST',
+        body: JSON.stringify({ teamId, roomSlot }),
+      });
+      flash(roomSlot ? `Assigned BGMI Room Slot #${roomSlot}.` : 'Cleared room slot.');
+      await loadCore();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleAutoAssignSlots = async (group) => {
+    setError('');
+    try {
+      const res = await apiFetch('/api/admin/groups/auto-assign-slots', {
+        method: 'POST',
+        body: JSON.stringify({ group, mode: slotMode }),
+      });
+      flash(res.message);
+      await loadCore();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleCopySlotList = async (group) => {
+    const list = teams
+      .filter((t) => t.status === 'confirmed' && t.group_name === group)
+      .sort((a, b) => (a.room_slot ?? 99) - (b.room_slot ?? 99) || a.team_name.localeCompare(b.team_name));
+    if (list.length === 0) {
+      setError(`No confirmed teams in Group ${group} yet.`);
+      return;
+    }
+    const header = `*BELGAVI BATTLEGROUNDS — GROUP ${group} SLOTS*\n_(Slots 1, 2 & 25 reserved)_\n`;
+    const body = list.map((t) => `Slot ${t.room_slot ?? 'TBD'} : ${t.team_name}`).join('\n');
+    const text = `${header}\n${body}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      flash(`Copied Group ${group} slot list for WhatsApp!`);
+    } catch {
+      setError('Could not copy automatically — please check clipboard permissions.');
+    }
+  };
+
+  const handleResetRegistrations = async (e) => {
+    e.preventDefault();
+    if (resetConfirmText.trim() !== 'RESET') {
+      setError('Type RESET exactly to confirm.');
+      return;
+    }
+    setResetBusy(true);
+    setError('');
+    try {
+      const res = await apiFetch('/api/admin/reset-registrations', {
+        method: 'POST',
+        body: JSON.stringify({ confirmText: 'RESET' }),
+      });
+      setShowResetModal(false);
+      setResetConfirmText('');
+      flash(res.message);
+      await loadCore();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   const handleExportCsv = async (group) => {
     try {
       const res = await apiFetch(`/api/admin/export-captains?group=${group}`, { rawResponse: true });
@@ -286,9 +372,21 @@ export default function Admin() {
             Admin Panel
           </h1>
         </div>
-        <button type="button" onClick={loadCore} className="btn-outline-gold clip-angled-sm px-4 py-2 text-xs">
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh Data
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={loadCore} className="btn-outline-gold clip-angled-sm px-4 py-2 text-xs">
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh Data
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResetConfirmText('');
+              setShowResetModal(true);
+            }}
+            className="clip-angled-sm inline-flex items-center gap-1.5 border border-red-500/50 bg-red-950/50 px-4 py-2 font-condensed text-xs font-semibold uppercase tracking-wider text-red-200 hover:bg-red-600/80 hover:text-white transition-colors"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Reset Registrations
+          </button>
+        </div>
       </div>
 
       {/* KPI Counts */}
@@ -462,71 +560,135 @@ export default function Admin() {
       {/* ================= TAB: GROUPS ================= */}
       {tab === 'groups' && (
         <div className="space-y-5">
-          <div className="card-gamer clip-angled-sm p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="text-sm text-zinc-300">
-              <strong className="text-gold-200">Group A:</strong> {counts.groupACount} / 17 &nbsp;|&nbsp;{' '}
-              <strong className="text-gold-200">Group B:</strong> {counts.groupBCount} / 17 &nbsp;|&nbsp;{' '}
-              {groupsLocked ? (
-                <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
-                  <Lock className="h-3.5 w-3.5" /> Locked
-                </span>
-              ) : (
-                <span className="text-amber-300">Unlocked</span>
-              )}
+          <div className="card-gamer clip-angled-sm p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="text-sm text-zinc-300">
+                <strong className="text-gold-200">Group A:</strong> {counts.groupACount} / 17 &nbsp;|&nbsp;{' '}
+                <strong className="text-gold-200">Group B:</strong> {counts.groupBCount} / 17 &nbsp;|&nbsp;{' '}
+                {groupsLocked ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                    <Lock className="h-3.5 w-3.5" /> Locked
+                  </span>
+                ) : (
+                  <span className="text-amber-300">Unlocked</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {!groupsLocked && (
+                  <>
+                    <button type="button" onClick={handleAutoAssign} className="btn-outline-gold clip-angled-sm px-4 py-2 text-xs">
+                      <Shuffle className="h-3.5 w-3.5" /> Random Auto-Assign Groups
+                    </button>
+                    <button type="button" onClick={handleLockGroups} className="btn-gold clip-angled-sm px-4 py-2 text-xs">
+                      <Lock className="h-3.5 w-3.5" /> Lock Groups
+                    </button>
+                  </>
+                )}
+                <button type="button" onClick={() => handleExportCsv('A')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Export Group A
+                </button>
+                <button type="button" onClick={() => handleExportCsv('B')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Export Group B
+                </button>
+                <button type="button" onClick={() => handleExportCsv('ALL')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
+                  <Download className="h-3.5 w-3.5" /> Export All
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {!groupsLocked && (
-                <>
-                  <button type="button" onClick={handleAutoAssign} className="btn-outline-gold clip-angled-sm px-4 py-2 text-xs">
-                    <Shuffle className="h-3.5 w-3.5" /> Random Auto-Assign
-                  </button>
-                  <button type="button" onClick={handleLockGroups} className="btn-gold clip-angled-sm px-4 py-2 text-xs">
-                    <Lock className="h-3.5 w-3.5" /> Lock Groups
-                  </button>
-                </>
-              )}
-              <button type="button" onClick={() => handleExportCsv('A')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                <Download className="h-3.5 w-3.5" /> Export Group A
-              </button>
-              <button type="button" onClick={() => handleExportCsv('B')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                <Download className="h-3.5 w-3.5" /> Export Group B
-              </button>
-              <button type="button" onClick={() => handleExportCsv('ALL')} className="btn-outline-gold clip-angled-sm px-3.5 py-2 text-xs">
-                <Download className="h-3.5 w-3.5" /> Export All
-              </button>
+
+            {/* BGMI Room Slot Assignment Bar */}
+            <div className="border-t border-gold-500/20 pt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-zinc-300">
+                <Hash className="h-4 w-4 text-gold-400" />
+                <span>
+                  <strong className="text-gold-200">BGMI Room Slots:</strong> 3–24 available (slots <strong>1, 2 &amp; 25 removed</strong>)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={slotMode}
+                  onChange={(e) => setSlotMode(e.target.value)}
+                  className="input-gamer w-auto py-1.5 text-xs"
+                >
+                  <option value="sequential_random">Shuffle Teams → Slots 3–19</option>
+                  <option value="random_spread">Random Spread (3–24)</option>
+                  <option value="alphabetical">Alphabetical (3–19)</option>
+                </select>
+                <button type="button" onClick={() => handleAutoAssignSlots('A')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
+                  Assign Group A Slots
+                </button>
+                <button type="button" onClick={() => handleAutoAssignSlots('B')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
+                  Assign Group B Slots
+                </button>
+                <button type="button" onClick={() => handleAutoAssignSlots('ALL')} className="btn-gold clip-angled-sm px-3 py-1.5 text-[11px]">
+                  Assign Both Groups
+                </button>
+                <button type="button" onClick={() => handleCopySlotList('A')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> Copy A (WA)
+                </button>
+                <button type="button" onClick={() => handleCopySlotList('B')} className="btn-outline-gold clip-angled-sm px-3 py-1.5 text-[11px]">
+                  <Copy className="h-3 w-3" /> Copy B (WA)
+                </button>
+              </div>
             </div>
           </div>
 
           <div className="card-gamer clip-angled-sm overflow-x-auto">
-            <table className="w-full min-w-[540px] text-left text-sm">
+            <table className="w-full min-w-[660px] text-left text-sm">
               <thead>
                 <tr className="border-b border-gold-500/20 bg-obsidian-950 text-[11px] font-condensed tracking-widest text-gold-300 uppercase">
                   <th className="py-3 px-4">Team</th>
                   <th className="py-3 px-4">Captain</th>
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4 text-right">Group</th>
+                  <th className="py-3 px-4 text-right">Room Slot (3–24)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gold-500/10">
-                {confirmedTeams.map((t) => (
-                  <tr key={t.id}>
-                    <td className="py-2.5 px-4 font-semibold text-zinc-100">{t.team_name}</td>
-                    <td className="py-2.5 px-4 text-zinc-300">{t.captain_name}</td>
-                    <td className="py-2.5 px-4 text-zinc-400 tabular-nums">{t.leader_phone}</td>
-                    <td className="py-2.5 px-4 text-right">
-                      <select
-                        disabled={groupsLocked || busyId === t.id}
-                        value={t.group_name || ''}
-                        onChange={(e) => handleManualGroup(t.id, e.target.value)}
-                        className="input-gamer w-32 py-1.5 text-xs inline-block"
-                      >
-                        <option value="">Unassigned</option>
-                        <option value="A">Group A</option>
-                        <option value="B">Group B</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
+                {confirmedTeams
+                  .slice()
+                  .sort((a, b) => (a.group_name || 'Z').localeCompare(b.group_name || 'Z') || (a.room_slot ?? 99) - (b.room_slot ?? 99))
+                  .map((t) => {
+                    const takenSlots = new Set(
+                      confirmedTeams
+                        .filter((other) => other.group_name === t.group_name && other.id !== t.id && other.room_slot !== null)
+                        .map((other) => other.room_slot),
+                    );
+                    return (
+                      <tr key={t.id}>
+                        <td className="py-2.5 px-4 font-semibold text-zinc-100">{t.team_name}</td>
+                        <td className="py-2.5 px-4 text-zinc-300">{t.captain_name}</td>
+                        <td className="py-2.5 px-4 text-zinc-400 tabular-nums">{t.leader_phone}</td>
+                        <td className="py-2.5 px-4 text-right">
+                          <select
+                            disabled={groupsLocked || busyId === t.id}
+                            value={t.group_name || ''}
+                            onChange={(e) => handleManualGroup(t.id, e.target.value)}
+                            className="input-gamer w-32 py-1.5 text-xs inline-block"
+                          >
+                            <option value="">Unassigned</option>
+                            <option value="A">Group A</option>
+                            <option value="B">Group B</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <select
+                            disabled={!t.group_name || busyId === t.id}
+                            value={t.room_slot ?? ''}
+                            onChange={(e) => handleManualSlot(t.id, e.target.value)}
+                            className="input-gamer w-28 py-1.5 text-xs inline-block tabular-nums"
+                          >
+                            <option value="">TBD</option>
+                            {AVAILABLE_ROOM_SLOTS.map((s) => (
+                              <option key={s} value={s} disabled={takenSlots.has(s)}>
+                                Slot {s}{takenSlots.has(s) ? ' (taken)' : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -802,6 +964,52 @@ export default function Admin() {
               )}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Reset All Registrations Danger Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm">
+          <form onSubmit={handleResetRegistrations} className="card-gamer clip-angled border-red-500/60 max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-2 text-red-400">
+              <AlertTriangle className="h-6 w-6 shrink-0" />
+              <h3 className="font-serifTitle text-xl uppercase">Reset All Registrations</h3>
+            </div>
+            <p className="text-sm text-zinc-300 leading-relaxed">
+              This will permanently clear all <strong className="text-red-300">teams, players, match scores, standings, and email logs</strong>, unlock groups, and reset slots back to <strong>34 / 34</strong>.
+            </p>
+            <p className="text-xs text-zinc-400">
+              Your admin account, Official Rule Book, and tournament settings are kept intact.
+            </p>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-red-300">
+                Type RESET to confirm
+              </label>
+              <input
+                required
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="RESET"
+                className="input-gamer border-red-500/45 text-sm tracking-widest"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="btn-outline-gold clip-angled-sm px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resetBusy || resetConfirmText.trim() !== 'RESET'}
+                className="rounded bg-red-600 px-5 py-2 font-condensed text-xs font-semibold uppercase tracking-wider text-white hover:bg-red-500 disabled:opacity-40"
+              >
+                {resetBusy ? 'Resetting...' : 'Clear All Registrations'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
