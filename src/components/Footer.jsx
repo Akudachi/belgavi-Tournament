@@ -104,6 +104,19 @@ export default function Footer({ visitorStats }) {
           )}
           <p className="tracking-widest uppercase text-gold-400/75">{TOURNAMENT.tagline}</p>
         </div>
+
+        <div className="mt-4 border-t border-gold-500/15 pt-4 text-center text-[11px] text-zinc-500">
+          Made by{' '}
+          <a
+            href="https://www.instagram.com/ig_adarshhh.__?knvt=cWEyejRtMDhnYXF6&utm_source=qr"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-gold-300 hover:text-gold-200 underline underline-offset-4 transition-colors"
+          >
+            Adarsh
+            <Instagram className="h-3 w-3 text-pink-400" />
+          </a>
+        </div>
       </div>
     </footer>
   );
