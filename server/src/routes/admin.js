@@ -27,10 +27,11 @@ router.use(requireAuth, requireAdmin);
 router.get('/overview', async (_req, res) => {
   try {
     const supabase = getSupabaseAdmin();
-    const [{ data: settings }, { data: teams }, { count: failedEmails }] = await Promise.all([
+    const [{ data: settings }, { data: teams }, { count: failedEmails }, { data: visitorStats }] = await Promise.all([
       supabase.from('tournament_settings').select('*').eq('id', 1).single(),
       supabase.from('teams').select('id, status, group_name'),
       supabase.from('email_logs').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
+      supabase.rpc('get_site_visit_stats'),
     ]);
 
     const list = teams || [];
@@ -57,6 +58,7 @@ router.get('/overview', async (_req, res) => {
         groupBCount,
         failedEmails: failedEmails ?? 0,
       },
+      visitorStats: visitorStats || { total_visits: 0, unique_visitors: 0, today_visits: 0 },
       settings,
     });
   } catch (err) {

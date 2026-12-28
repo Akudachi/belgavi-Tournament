@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 
 import { AuthProvider } from './contexts/AuthContext';
+import { apiFetch } from './lib/api';
 import LoadingScreen from './components/LoadingScreen';
 import AmbientEffects from './components/AmbientEffects';
 import Navbar from './components/Navbar';
@@ -47,6 +48,42 @@ export default function App() {
     setShowLoader(false);
   }, []);
 
+  // Privacy-first anonymous visitor tracking (1 visit per tab session; zero IPs stored)
+  const [visitorStats, setVisitorStats] = useState(null);
+  useEffect(() => {
+    let active = true;
+    const track = async () => {
+      try {
+        const alreadyCounted = sessionStorage.getItem('bb_visit_counted') === '1';
+        if (alreadyCounted) {
+          const stats = await apiFetch('/api/public/stats');
+          if (active) setVisitorStats(stats);
+          return;
+        }
+        let visitorId = localStorage.getItem('bb_visitor_id');
+        if (!visitorId) {
+          visitorId =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          localStorage.setItem('bb_visitor_id', visitorId);
+        }
+        const stats = await apiFetch('/api/public/visit', {
+          method: 'POST',
+          body: JSON.stringify({ visitorId }),
+        });
+        sessionStorage.setItem('bb_visit_counted', '1');
+        if (active) setVisitorStats(stats);
+      } catch {
+        // Never break rendering if stats endpoint is waking or unavailable
+      }
+    };
+    track();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <MotionConfig reducedMotion="user">
       <AuthProvider>
@@ -89,7 +126,7 @@ export default function App() {
                 <Route path="*" element={<Home />} />
               </Routes>
             </main>
-            <Footer />
+            <Footer visitorStats={visitorStats} />
           </div>
         </BrowserRouter>
       </AuthProvider>

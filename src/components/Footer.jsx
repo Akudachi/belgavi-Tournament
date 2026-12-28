@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
-import { Phone, Instagram, MessageCircle, MapPin } from 'lucide-react';
+import { Phone, Instagram, MessageCircle, MapPin, Eye } from 'lucide-react';
 import { ASSETS, TOURNAMENT } from '../lib/constants';
 
-export default function Footer() {
+export default function Footer({ visitorStats }) {
   return (
     <footer className="relative z-10 mt-20 border-t border-gold-500/25 bg-obsidian-950/95">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
@@ -90,8 +90,18 @@ export default function Footer() {
 
         <div className="gold-divider my-8" />
 
-        <div className="flex flex-col items-center justify-between gap-2 text-xs text-zinc-500 sm:flex-row">
+        <div className="flex flex-col items-center justify-between gap-3 text-xs text-zinc-500 sm:flex-row">
           <p>© 2026–2027 {TOURNAMENT.organiser}. All rights reserved.</p>
+          {visitorStats && visitorStats.total_visits > 0 && (
+            <div className="inline-flex items-center gap-2 rounded-full border border-gold-500/30 bg-obsidian-900 px-3 py-1 text-[11px] text-gold-200 tabular-nums">
+              <Eye className="h-3.5 w-3.5 text-gold-400" />
+              <span>
+                <strong>{Number(visitorStats.unique_visitors || 0).toLocaleString('en-IN')}</strong> visitors
+                <span className="mx-1.5 text-gold-500/50">•</span>
+                <strong>{Number(visitorStats.total_visits || 0).toLocaleString('en-IN')}</strong> views
+              </span>
+            </div>
+          )}
           <p className="tracking-widest uppercase text-gold-400/75">{TOURNAMENT.tagline}</p>
         </div>
       </div>
