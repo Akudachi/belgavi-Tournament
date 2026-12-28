@@ -74,6 +74,24 @@ export function AuthProvider({ children }) {
     if (error) throw error;
   }, []);
 
+  const signInWithEmail = useCallback(
+    async (email, password) => {
+      if (!supabase) {
+        throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+      }
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      if (error) throw error;
+      if (data?.user?.id) {
+        await loadProfile(data.user.id);
+      }
+      return data;
+    },
+    [loadProfile],
+  );
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -88,6 +106,7 @@ export function AuthProvider({ children }) {
     isAdmin: profile?.role === 'admin',
     isSupabaseConfigured,
     signInWithGoogle,
+    signInWithEmail,
     signOut,
     refreshProfile: () => loadProfile(user?.id),
   };
