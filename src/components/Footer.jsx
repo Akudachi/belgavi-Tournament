@@ -92,13 +92,13 @@ export default function Footer({ visitorStats }) {
 
         <div className="flex flex-col items-center justify-between gap-3 text-xs text-zinc-500 sm:flex-row">
           <p>© 2026–2027 {TOURNAMENT.organiser}. All rights reserved.</p>
-          {visitorStats && visitorStats.total_visits > 0 && (
+          {visitorStats && (
             <div className="inline-flex items-center gap-2 rounded-full border border-gold-500/30 bg-obsidian-900 px-3 py-1 text-[11px] text-gold-200 tabular-nums">
               <Eye className="h-3.5 w-3.5 text-gold-400" />
               <span>
-                <strong>{Number(visitorStats.unique_visitors || 0).toLocaleString('en-IN')}</strong> visitors
+                Today: <strong>{Number(visitorStats.today_visits || 0).toLocaleString('en-IN')}</strong>
                 <span className="mx-1.5 text-gold-500/50">•</span>
-                <strong>{Number(visitorStats.total_visits || 0).toLocaleString('en-IN')}</strong> views
+                Total: <strong>{Number(visitorStats.total_visits || 0).toLocaleString('en-IN')}</strong>
               </span>
             </div>
           )}

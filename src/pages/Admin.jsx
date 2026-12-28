@@ -409,16 +409,15 @@ export default function Admin() {
       </div>
 
       {/* KPI Counts */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {[
           { label: 'Total', value: counts.total, color: 'text-zinc-100' },
           { label: 'Pending', value: counts.pending, color: 'text-amber-300' },
           { label: 'Confirmed', value: counts.confirmed, color: 'text-emerald-300' },
           { label: 'Rejected', value: counts.rejected, color: 'text-red-300' },
           { label: 'Slots Left', value: counts.slotsLeft, color: 'text-gold-gradient' },
-          { label: 'Unique Visitors', value: visitorStats.unique_visitors, color: 'text-sky-300' },
-          { label: 'Total Visits', value: visitorStats.total_visits, color: 'text-sky-200' },
-          { label: 'Today (IST)', value: visitorStats.today_visits, color: 'text-gold-200' },
+          { label: "Today's Visitors", value: visitorStats.today_visits, color: 'text-gold-200' },
+          { label: 'Total Visitors', value: visitorStats.total_visits, color: 'text-sky-300' },
         ].map((kpi) => (
           <div key={kpi.label} className="card-gamer clip-angled-sm p-4">
             <p className="text-[10px] font-semibold tracking-[0.22em] text-zinc-400 uppercase">
