@@ -60,7 +60,7 @@ router.post('/visit', async (req, res) => {
     return res.json(data || { total_visits: 0, unique_visitors: 0, today_visits: 0 });
   } catch (err) {
     console.error('[public/visit] error:', err.message);
-    return res.status(200).json({ total_visits: 0, unique_visitors: 0, today_visits: 0 });
+    return res.status(503).json({ error: 'VISIT_TRACK_FAILED', message: 'Visitor counter unavailable.' });
   }
 });
 

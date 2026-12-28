@@ -48,41 +48,58 @@ export default function App() {
     setShowLoader(false);
   }, []);
 
-  // Privacy-first anonymous visitor tracking (1 visit per tab session; zero IPs stored)
+  // Privacy-first anonymous visitor tracking (Today's Visitors & Total Visitors; zero IPs stored)
   const [visitorStats, setVisitorStats] = useState(null);
   useEffect(() => {
+    if (showLoader) return;
     let active = true;
     const track = async () => {
       try {
-        const alreadyCounted = sessionStorage.getItem('bb_visit_counted') === '1';
+        let alreadyCounted = false;
+        try {
+          alreadyCounted = sessionStorage.getItem('bb_visit_counted') === '1';
+        } catch {
+          alreadyCounted = false;
+        }
         if (alreadyCounted) {
           const stats = await apiFetch('/api/public/stats');
-          if (active) setVisitorStats(stats);
+          if (active && stats) setVisitorStats(stats);
           return;
         }
-        let visitorId = localStorage.getItem('bb_visitor_id');
-        if (!visitorId) {
-          visitorId =
-            typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          localStorage.setItem('bb_visitor_id', visitorId);
+        let visitorId = '';
+        try {
+          visitorId = localStorage.getItem('bb_visitor_id') || '';
+          if (!visitorId) {
+            visitorId =
+              typeof crypto !== 'undefined' && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            localStorage.setItem('bb_visitor_id', visitorId);
+          }
+        } catch {
+          visitorId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         }
         const stats = await apiFetch('/api/public/visit', {
           method: 'POST',
           body: JSON.stringify({ visitorId }),
         });
-        sessionStorage.setItem('bb_visit_counted', '1');
-        if (active) setVisitorStats(stats);
+        if (stats && Number(stats.total_visits) > 0) {
+          try {
+            sessionStorage.setItem('bb_visit_counted', '1');
+          } catch {
+            // ignore storage errors
+          }
+        }
+        if (active && stats) setVisitorStats(stats);
       } catch {
-        // Never break rendering if stats endpoint is waking or unavailable
+        // Never break rendering if stats endpoint is unavailable
       }
     };
     track();
     return () => {
       active = false;
     };
-  }, []);
+  }, [showLoader]);
 
   return (
     <MotionConfig reducedMotion="user">
